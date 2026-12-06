@@ -1,44 +1,76 @@
-# Supabase SQL Execution Guide — Run 17
+# Supabase SQL Execution Guide — Run 18
 
-> **TL;DR: Run 17 requires exactly ONE new SQL execution —
-> `NO PUBLISH Migration - Preset Descriptions.sql`** (one column for optional
-> descriptions on YOUR saved color presets). The Settings persistence fix is
-> code-only. Also still pending from earlier: the Shade Price Display
-> migration (see §0). Run 16's Theme Customization migration is required if
-> you have not executed it yet.
+> **TL;DR: Run 18 requires ONE corrective SQL execution —
+> `NO PUBLISH Migration - Corrective Settings Columns.sql`** — it adds the
+> Settings columns your database is missing (show_shade_prices & co.), which
+> is what made every Settings save fail and kept the Store Configuration
+> warning on screen. Idempotent; on an up-to-date DB it is a no-op; it does
+> NOT re-run any migration you already executed. WebP conversion (Run 18)
+> needs NO database or Storage-policy changes. Run 17's Preset Descriptions
+> migration is still required if not yet run.
 
 ---
 
-## 0. Run 17 — NEW SQL requiring your manual execution
+## 0. Run 18 — NEW SQL requiring your manual execution
 
-**File:** `NO PUBLISH Migration - Preset Descriptions.sql`
+**File:** `NO PUBLISH Migration - Corrective Settings Columns.sql` — **CORRECTIVE** (this is the one file Run 18 needs).
 
-**What it changes:** one column — `ALTER TABLE theme_presets ADD COLUMN IF NOT
-EXISTS description text NOT NULL DEFAULT ''` — for the optional description on
-YOUR saved custom color presets. The 12 built-in presets live in `theme.js`
-(immutable code) and never touch this table. Idempotent; nothing else changes.
+**Why:** your database predates several Settings columns (most importantly
+`site_settings.show_shade_prices`). Every Settings save was failing with
+PostgREST PGRST204 ("Could not find the 'show_shade_prices' column"), which
+surfaced as "Something went wrong. Please try again." in the dashboard, and
+the Store Configuration warning you saw was the app correctly detecting the
+missing column — but naming the wrong migration file. This corrective file
+adds ALL Settings-page columns with `ADD COLUMN IF NOT EXISTS` using the
+same types/defaults as the current schema.
+
+- **Idempotent and safe**: on an up-to-date database it is a NO-OP.
+- **Nothing is re-run**: the Shade Price Display migration you already
+  executed is UNRELATED and is NOT part of this file. Do not run it again.
+- **No data touched**: only adds columns; existing rows, presets, logos and
+  the Run 16/17 color columns are unaffected.
 
 **Verification:**
 ```sql
-select column_name from information_schema.columns
-  where table_name='theme_presets' and column_name='description';  -- description
+select show_shade_prices, payment_simulation, shipping_fee,
+       promo_ribbon_enabled from site_settings where id = 1;
+select flash_title_en, home_categories_sub_ar from homepage_settings where id = 1;
 ```
+Both must return values. Then: Admin → Settings → Store Configuration — the
+migration warning is gone and the switches save.
 
-**Run 17 also fixed the Admin Settings page** (visible Save Changes bar,
-unsaved-changes warning, per-table error messages, verify-after-save). That
-fix is CODE-ONLY: every field on the Settings page already has its column in
-the database via the migrations listed in §1 — **no new migration is needed
-for the Settings fields themselves.**
+**Run 18's WebP conversion needs NO database changes and NO Storage policy
+changes** — WebP files upload through the exact same buckets/paths; the
+`.webp` extension is stored as plain text in the existing URL columns.
 
-**Still pending from earlier (required for shade-level pricing + flash-sale
-data flow, NOT for the Settings fields):**
-`NO PUBLISH Migration - Shade Price Display and Flash Sale Data Flow.sql` —
-adds `product_shades.price`, `products.is_flash_sale` and the rewritten
-`create_order`. If you have not run it yet, run it (it is independent of M17;
-order does not matter). The Settings page already shows a warning if this
-migration is missing.
+**Run 17's migration** (`NO PUBLISH Migration - Preset Descriptions.sql`)
+is still required if you have not run it yet.
 
 ---
+
+## 1. Scripts you have ALREADY executed (do NOT run again)
+
+| File | Status |
+|---|---|
+| `NO PUBLISH Migration - Homepage Category Caption.sql` (Run 15) | ▶ Run this if you have NOT executed it yet; it is independent of Run 16. |
+| `NO PUBLISH Hotfix - Wheel Randomness no pgcrypto.sql` (Run 14.1) | ✅ Executed during the Run 14.1 session. |
+| `NO PUBLISH Migration - Wheel Enhancements and Order Spin.sql` (Run 13) | ✅ Executed by you (corrected copy shipped for fresh installs). |
+| `NO PUBLISH Migration - Wheel of Fortune.sql` (Run 12, M2) | ✅ Executed (corrected copy shipped). |
+| `NO PUBLISH Migration - Homepage Popup Settings.sql` (Run 12, M1) | ✅ Executed. |
+| `NO PUBLISH Migration - Product Cost and Inventory Valuation.sql` (Run 12, M3) | ✅ Executed. |
+| `NO PUBLISH Database Schema.sql`, shade-pricing and create_order-fix migrations (Runs 1–12 chain) | ✅ Executed. |
+
+## 1. Scripts you have ALREADY executed (do NOT run again)
+
+| File | Status |
+|---|---|
+| `NO PUBLISH Migration - Homepage Category Caption.sql` (Run 15) | ▶ Run this if you have NOT executed it yet; it is independent of Run 16. |
+| `NO PUBLISH Hotfix - Wheel Randomness no pgcrypto.sql` (Run 14.1) | ✅ Executed during the Run 14.1 session. |
+| `NO PUBLISH Migration - Wheel Enhancements and Order Spin.sql` (Run 13) | ✅ Executed by you (corrected copy shipped for fresh installs). |
+| `NO PUBLISH Migration - Wheel of Fortune.sql` (Run 12, M2) | ✅ Executed (corrected copy shipped). |
+| `NO PUBLISH Migration - Homepage Popup Settings.sql` (Run 12, M1) | ✅ Executed. |
+| `NO PUBLISH Migration - Product Cost and Inventory Valuation.sql` (Run 12, M3) | ✅ Executed. |
+| `NO PUBLISH Database Schema.sql`, shade-pricing and create_order-fix migrations (Runs 1–12 chain) | ✅ Executed. |
 
 ## 1. Scripts you have ALREADY executed (do NOT run again)
 
@@ -78,12 +110,31 @@ migration is missing.
 10. `NO PUBLISH Migration - Shade Price Display and Flash Sale Data Flow.sql`
 11. `NO PUBLISH Migration - Storage Cleanup Log.sql`
 12. `NO PUBLISH Migration - Public Read Grants and Policies.sql`
-13. `NO PUBLISH Migration - Theme Customization.sql` (M16 — Run 16)
-14. `NO PUBLISH Migration - Preset Descriptions.sql` (M17 — Run 17)
+13. `NO PUBLISH Migration - Theme Customization.sql` (Run 16)
+14. `NO PUBLISH Migration - Preset Descriptions.sql` (Run 17)
+15. `NO PUBLISH Migration - Corrective Settings Columns.sql` (Run 18 — no-op on a fresh DB, listed for completeness)
 
-pgcrypto is NEVER needed (Run 14.1 correction). Steps 9–12 ship the grants and
-columns that earlier runs assumed; on an existing project they are idempotent
-and safe to run in any order.
+pgcrypto is NEVER needed (Run 14.1 correction).
+
+## 3. Edge Functions (NOT SQL)
+
+SQL Editor work does not deploy Edge Functions. `wheel-spin` and `create-order`
+are deployed; `storage-cleanup` still needs one command (see
+`NO PUBLISH - Edge Function Audit (Run 15).md`):
+
+```bash
+npx supabase functions deploy storage-cleanup
+```
+
+## 3. Edge Functions (NOT SQL)
+
+SQL Editor work does not deploy Edge Functions. `wheel-spin` and `create-order`
+are deployed; `storage-cleanup` still needs one command (see
+`NO PUBLISH - Edge Function Audit (Run 15).md`):
+
+```bash
+npx supabase functions deploy storage-cleanup
+```
 
 ## 3. Edge Functions (NOT SQL)
 

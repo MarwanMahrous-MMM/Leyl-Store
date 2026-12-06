@@ -987,16 +987,27 @@
         reader.readAsDataURL(file);
       });
     }
+    /* Run 18: payment proofs are converted to high-quality WebP (lossy 0.95,
+       2000px cap) for legibility + storage savings. The bucket stays PRIVATE;
+       animated GIFs are rejected with a clear message; conversion failure
+       aborts the upload. */
     var ext = String(file.name || '').split('.').pop().toLowerCase();
     if (['jpg', 'jpeg', 'png', 'webp'].indexOf(ext) === -1) ext = 'jpg';
-    var path = 'orders/' + genUuid() + '.' + ext;
-    return client.storage.from(PROOF_BUCKET).upload(path, file, {
-      contentType: file.type || 'image/jpeg',
-      cacheControl: '3600',
-      upsert: false
-    }).then(function (res) {
-      if (res.error) throw res.error;
-      return { path: path };
+    var convertProof = (window.BB_WEBP && window.BB_WEBP.convert)
+      ? window.BB_WEBP.convert(file, window.BB_WEBP.options('proof'))
+      : Promise.resolve(null);
+    return convertProof.then(function (out) {
+      var payload = file, ctype = file.type || 'image/jpeg';
+      if (out && !out.passthrough) { payload = out.blob; ctype = 'image/webp'; ext = 'webp'; }
+      var path = 'orders/' + genUuid() + '.' + ext;
+      return client.storage.from(PROOF_BUCKET).upload(path, payload, {
+        contentType: ctype,
+        cacheControl: '3600',
+        upsert: false
+      }).then(function (res) {
+        if (res.error) throw res.error;
+        return { path: path };
+      });
     });
   }
   function submitDepositProof(orderNumber, phone, proofPath) {
@@ -1043,8 +1054,14 @@
       });
     },
     getClient: function () { return client; },
+    /* Run 18: EVERY admin image upload is converted to WebP first via the
+       centralized BB_WEBP utility (one choke point = every caller covered:
+       product images, shade images, brand logo, banners, popup, category
+       images). Already-WebP files pass through untouched; SVG/PDF keep
+       their existing (rejected) behavior; conversion failure aborts the
+       upload — the original raster is never uploaded silently. */
     uploadImage: function (bucket, folder, file, allowedTypes, maxMB) {
-      allowedTypes = allowedTypes || ['image/jpeg', 'image/png', 'image/webp', 'image/avif'];
+      allowedTypes = allowedTypes || ['image/jpeg', 'image/png', 'image/webp', 'image/avif', 'image/gif', 'image/bmp'];
       maxMB = maxMB || 5;
       if (allowedTypes.indexOf(file.type) === -1) {
         return Promise.reject(new Error('Unsupported file type: ' + file.type));
@@ -1052,14 +1069,23 @@
       if (file.size > maxMB * 1024 * 1024) {
         return Promise.reject(new Error('File is larger than ' + maxMB + ' MB.'));
       }
-      var safe = file.name.replace(/[^a-zA-Z0-9._-]/g, '-').slice(-80);
-      var path = (folder ? folder + '/' : '') + Date.now() + '-' + safe;
-      return client.storage.from(bucket).upload(path, file, {
-        contentType: file.type, upsert: false
-      }).then(function (res) {
-        if (res.error) throw res.error;
-        var pub = client.storage.from(bucket).getPublicUrl(path);
-        return pub.data && pub.data.publicUrl ? pub.data.publicUrl : null;
+      var opts = (window.BB_WEBP && window.BB_WEBP.options(folder === 'logo' ? 'logo' : 'default')) || null;
+      var convertP = (window.BB_WEBP && window.BB_WEBP.convert)
+        ? window.BB_WEBP.convert(file, opts)
+        : Promise.resolve(null);
+      return convertP.then(function (out) {
+        var payload = file, ctype = file.type;
+        var safe = file.name.replace(/[^a-zA-Z0-9._-]/g, '-').slice(-80);
+        if (out && out.passthrough) { /* already WebP — keep name/ext */ }
+        else if (out) { payload = out.blob; ctype = 'image/webp'; safe = Date.now() + '-' + out.name; }
+        var path = (folder ? folder + '/' : '') + Date.now() + '-' + safe;
+        return client.storage.from(bucket).upload(path, payload, {
+          contentType: ctype, upsert: false
+        }).then(function (res) {
+          if (res.error) throw res.error;
+          var pub = client.storage.from(bucket).getPublicUrl(path);
+          return pub.data && pub.data.publicUrl ? pub.data.publicUrl : null;
+        });
       });
     },
     deleteImage: function (publicUrl) {

@@ -547,6 +547,29 @@
     var d = state.themeDraft || {};
     return !d[token] || String(d[token]).toLowerCase() === String((window.BB_THEME && window.BB_THEME.DEFAULTS[token]) || '').toLowerCase();
   }
+  /* Run 18: the individual reset icon restores the color to the value
+     defined by the CURRENTLY ACTIVE preset (built-in or custom) — not to
+     the original Default Blush Beauty value. Without an active preset it
+     restores the original default, exactly as before. The Default Theme
+     button (whole-scheme restore) is unchanged. */
+  function themeResetTarget(token) {
+    var pk = window.BB_THEME && window.BB_THEME.presetKeyOf ? window.BB_THEME.presetKeyOf(state.themeDraft || {}) : null;
+    if (pk) {
+      var p = findPresetByKey(pk);
+      if (p && p.config && Object.prototype.hasOwnProperty.call(p.config, token)) {
+        return { value: p.config[token], fromPreset: true };
+      }
+    }
+    return { value: null, fromPreset: false };
+  }
+  function themeMatchesResetTarget(token) {
+    var d = state.themeDraft || {};
+    var t = themeResetTarget(token);
+    if (!t.fromPreset) return themeIsDefault(token);
+    if (!d[token]) return String(t.value).toLowerCase() === String((window.BB_THEME.DEFAULTS[token] || '')).toLowerCase();
+    return String(d[token]).toLowerCase() === String(t.value).toLowerCase();
+  }
+
   function themeDraftDirty() {
     return JSON.stringify(state.themeDraft || {}) !== JSON.stringify(state.themeActive || {});
   }
@@ -899,15 +922,154 @@
     return out.slice(0, 6);
   }
 
+  /* ============================================================
+     Run 18 — interactive color picker (draggable SV area + hue slider).
+     Opens from every Appearance swatch; explores shades by dragging
+     (mouse AND touch via pointer events) without applying anything;
+     Pick/Apply confirms into the unsaved draft + live preview; Cancel
+     leaves the current color untouched. The HEX input keeps working.
+  ============================================================ */
+  function rgbToHex(css) {
+    var m = /rgba?\((\d+)[,\s]+(\d+)[,\s]+(\d+)/.exec(css || '');
+    if (!m) return '';
+    return '#' + [1, 2, 3].map(function (i) { return ('0' + (+m[i]).toString(16)).slice(-2); }).join('');
+  }
+
+  function hexToHsv(hexv) {
+    var m = /^#?([0-9a-f]{6})$/i.exec(String(hexv || '').replace('#', '').length === 3
+      ? String(hexv).replace(/[^#0-9a-f]/gi, '').replace(/^#?(.)(.)(.)$/, '$1$1$2$2$3$3')
+      : String(hexv || ''));
+    var rgb = m ? [parseInt(m[1].slice(0, 2), 16), parseInt(m[1].slice(2, 4), 16), parseInt(m[1].slice(4, 6), 16)] : [0, 0, 0];
+    var r = rgb[0] / 255, g = rgb[1] / 255, b = rgb[2] / 255;
+    var max = Math.max(r, g, b), min = Math.min(r, g, b), d = max - min;
+    var h = 0;
+    if (d) {
+      if (max === r) h = ((g - b) / d) % 6;
+      else if (max === g) h = (b - r) / d + 2;
+      else h = (r - g) / d + 4;
+      h *= 60; if (h < 0) h += 360;
+    }
+    return { h: h, s: max ? d / max : 0, v: max };
+  }
+  function hsvToHex(h, s, v) {
+    function f(n) {
+      var k = (n + h / 60) % 6;
+      return v - v * s * Math.max(0, Math.min(k, 4 - k, 1));
+    }
+    var r = Math.round(f(5) * 255), g = Math.round(f(3) * 255), b = Math.round(f(1) * 255);
+    return '#' + [r, g, b].map(function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+  }
+
+  function openColorPicker(opts) {
+    var start = hexToHsv(opts.hex || '#F72585');
+    var hsv = { h: start.h, s: start.s, v: start.v };
+    var back = document.createElement('div');
+    back.className = 'th-picker-back';
+    back.innerHTML =
+      '<div class="th-picker" role="dialog" aria-modal="true" aria-label="' + UI.esc(I.t('th_picker_title')) + '">' +
+      '<div class="flex-between mb-1"><h3 style="margin:0">' + UI.esc(I.t('th_picker_title')) + '</h3>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-pick-x>✕</button></div>' +
+      '<div class="th-picker-sv" tabindex="0" aria-label="' + UI.esc(I.t('th_picker_title')) + '">' +
+      '<div class="th-picker-cursor"></div></div>' +
+      '<div class="th-picker-hue"><div class="th-picker-hue-cursor"></div></div>' +
+      '<div class="th-picker-row">' +
+      '<span class="th-picker-cur" title="' + UI.esc(I.t('th_picker_current')) + '"></span>' +
+      '<span class="th-picker-new" title="' + UI.esc(I.t('th_picker_new')) + '"></span>' +
+      '<input class="input th-picker-hex" value="" spellcheck="false" maxlength="7" aria-label="HEX">' +
+      '</div>' +
+      '<div class="th-picker-actions">' +
+      '<button type="button" class="btn btn-primary btn-sm b-save" data-pick-ok>' + UI.esc(I.t('th_picker_apply')) + '</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-pick-cancel>' + UI.esc(I.t('th_picker_cancel')) + '</button>' +
+      '</div></div>';
+    document.body.appendChild(back);
+    var sv = back.querySelector('.th-picker-sv');
+    var svCur = back.querySelector('.th-picker-cursor');
+    var hue = back.querySelector('.th-picker-hue');
+    var hueCur = back.querySelector('.th-picker-hue-cursor');
+    var hexInp = back.querySelector('.th-picker-hex');
+    var newSw = back.querySelector('.th-picker-new');
+    var curSw = back.querySelector('.th-picker-cur');
+    var closed = false;
+
+    function render() {
+      var col = hsvToHex(hsv.h, hsv.s, hsv.v);
+      sv.style.background = 'linear-gradient(to top, #000, transparent), linear-gradient(to right, #fff, ' + hsvToHex(hsv.h, 1, 1) + ')';
+      svCur.style.left = (hsv.s * 100) + '%';
+      svCur.style.top = ((1 - hsv.v) * 100) + '%';
+      svCur.style.background = col;
+      hue.style.background = 'linear-gradient(to right,#f00,#ff0,#0f0,#0ff,#00f,#f0f,#f00)';
+      hueCur.style.left = (hsv.h / 360 * 100) + '%';
+      hueCur.style.background = hsvToHex(hsv.h, 1, 1);
+      newSw.style.background = col;
+      curSw.style.background = opts.hex || '#F72585';
+      hexInp.value = col.toUpperCase();
+      return col;
+    }
+    function close() {
+      if (closed) return;
+      closed = true;
+      document.removeEventListener('keydown', onKey, true);
+      back.remove();
+    }
+    function applyNow() {
+      var col = render();
+      close();
+      if (opts.onApply) opts.onApply(col);
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.stopPropagation(); close(); }
+      if (e.key === 'Enter' && document.activeElement !== hexInp) { e.stopPropagation(); applyNow(); }
+    }
+    function track(el, fn) {
+      function move(ev) {
+        if (closed) return;
+        var r = el.getBoundingClientRect();
+        fn(Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)), Math.min(1, Math.max(0, (ev.clientY - r.top) / r.height)));
+        render();
+        ev.preventDefault();
+      }
+      el.addEventListener('pointerdown', function (ev) {
+        if (closed) return;
+        try { el.setPointerCapture(ev.pointerId); } catch (e) { /* synthetic/inert pointers */ }
+        move(ev);
+        function onMove(e2) { move(e2); }
+        function onUp() {
+          el.removeEventListener('pointermove', onMove);
+          el.removeEventListener('pointerup', onUp);
+          el.removeEventListener('pointercancel', onUp);
+        }
+        el.addEventListener('pointermove', onMove);
+        el.addEventListener('pointerup', onUp);
+        el.addEventListener('pointercancel', onUp);
+      });
+    }
+    track(sv, function (x, y) { hsv.s = x; hsv.v = 1 - y; });
+    track(hue, function (x) { hsv.h = x * 360; });
+    hexInp.addEventListener('change', function () {
+      var v = themeNormalizeHex(hexInp.value);
+      if (!v) { hexInp.classList.add('invalid'); return; }
+      hexInp.classList.remove('invalid');
+      hsv = hexToHsv(v);
+      render();
+    });
+    hexInp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); applyNow(); } });
+    back.querySelector('[data-pick-ok]').addEventListener('click', applyNow);
+    back.querySelector('[data-pick-cancel]').addEventListener('click', close);
+    back.querySelector('[data-pick-x]').addEventListener('click', close);
+    back.addEventListener('pointerdown', function (e) { if (e.target === back) close(); });
+    document.addEventListener('keydown', onKey, true);
+    render();
+  }
+
   function thControl(token, label, value, isBtn, it) {
-    var isDefault = isBtn ? false : themeIsDefault(token);
+    var isDefault = isBtn ? false : themeMatchesResetTarget(token); /* Run 18: target = active preset value */
     var hex = themeNormalizeHex(value) || '#000000';
     var warn = themeContrastWarn(token, it);
     return '<div class="th-control' + (warn ? ' th-warn' : '') + '" data-token="' + token + '">' +
       '<div class="th-ctl-head"><label class="th-ctl-label" title="' + UI.esc(token) + '">' + UI.esc(label) + '</label>' +
       '<span class="th-reset' + (isDefault ? ' th-hidden' : '') + '" data-th-reset="' + token + '" title="' + I.t('ad_theme_reset_one') + '">&#8635;</span></div>' +
       '<div class="th-ctl-row">' +
-      '<input type="color" class="th-color" data-th-input="' + token + '" value="' + hex + '" aria-label="' + UI.esc(label) + '">' +
+      '<button type="button" class="th-color" data-th-swatch="' + token + '" style="background:' + UI.esc(hex) + '" aria-label="' + UI.esc(label) + '"></button>' +
       '<input class="input th-hex" data-th-hex="' + token + '" value="' + UI.esc(value || '') + '" spellcheck="false" aria-label="' + UI.esc(label) + ' HEX">' +
       '</div>' +
       (warn ? '<p class="th-warn-msg">' + UI.esc(warn) + '</p>' : '') +
@@ -915,10 +1077,16 @@
   }
 
   function wireControls() {
-    qa('#th-controls [data-th-input]').forEach(function (inp) {
-      inp.addEventListener('input', function () {
-        var token = inp.dataset.thInput;
-        setDraft(token, inp.value, inp);
+    /* Run 18: swatch buttons open the draggable picker (no native color
+       input any more; the HEX input keeps its existing behavior). */
+    qa('#th-controls [data-th-swatch]').forEach(function (sw) {
+      sw.addEventListener('click', function () {
+        var token = sw.dataset.thSwatch;
+        var current = themeNormalizeHex(sw.style.background && sw.style.background.indexOf('rgb') === 0 ? rgbToHex(sw.style.background) : (sw.style.background || ''));
+        openColorPicker({
+          hex: current || '#F72585',
+          onApply: function (col) { setDraft(token, col, null); }
+        });
       });
     });
     qa('#th-controls [data-th-hex]').forEach(function (inp) {
@@ -935,10 +1103,17 @@
     qa('[data-th-reset]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var token = btn.dataset.thReset;
-        delete state.themeDraft[token];
-        window.BB_THEME.apply(state.themeDraft);
-        pushDraftToFrame();
-        refreshAfterEdit();
+        var target = themeResetTarget(token);
+        if (target.fromPreset) {
+          /* restore ONLY this color to the active preset's value
+             (setDraft drops the token when it equals the original default) */
+          setDraft(token, target.value, null);
+        } else {
+          delete state.themeDraft[token];
+          window.BB_THEME.apply(state.themeDraft);
+          pushDraftToFrame();
+          refreshAfterEdit();
+        }
       });
     });
   }
@@ -3005,7 +3180,9 @@
         '<span class="hint" id="st-err-note"></span></div>' +
         '<button type="button" class="btn btn-primary b-save" id="st-save">' + I.t('ad_set_save_changes') + '</button>' +
         '</div>' +
-        '<div class="adm-card"><h2>' + I.t('ad_set_brand') + '</h2>' +
+        '<div class="adm-card"><div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + I.t('ad_set_brand') + '</h2>' +
+        '<button type="button" class="btn btn-primary btn-sm b-save" id="st-save-brand">' + I.t('ad_set_save_changes') + '</button></div>' +
+        '<p class="hint mb-2" id="st-err-note-brand" style="color:var(--danger)"></p>' +
         '<div class="adm-form-grid g2">' +
         field(f('brand-en'), I.t('ad_set_brand_en'), s.brand_name_en) +
         field(f('brand-ar'), I.t('ad_set_brand_ar'), s.brand_name_ar, 'rtl') +
@@ -3022,7 +3199,9 @@
         '<p class="hint" id="st-logo-remove-note"></p>' : '') +
         '</div></div>' +
 
-        '<div class="adm-card"><h2>' + I.t('ad_set_contact') + '</h2>' +
+        '<div class="adm-card"><div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + I.t('ad_set_contact') + '</h2>' +
+        '<button type="button" class="btn btn-primary btn-sm b-save" id="st-save-contact">' + I.t('ad_set_save_changes') + '</button></div>' +
+        '<p class="hint mb-2" id="st-err-note-contact" style="color:var(--danger)"></p>' +
         '<div class="adm-form-grid g2">' +
         field(f('email'), I.t('ad_set_email'), s.contact_email, 'ltr', 'email') +
         field(f('phone'), I.t('ad_set_phone'), s.contact_phone, 'ltr') +
@@ -3039,6 +3218,10 @@
            shade-price-display migration yet, the column is missing and
            saving the switch would fail with a Postgres error — say so
            here instead of leaving the toggle silently broken. */
+        /* Detection: the switch saves site_settings.show_shade_prices — the
+           warning fires only when that column is genuinely missing from the
+           connected database (older schema vintage). Run 18 ships a corrective
+           migration that adds it; the message now names the RIGHT file. */
         (!state.preview && s.show_shade_prices === undefined
           ? '<p class="hint mb-2" style="color:var(--danger)">' + I.t('ad_set_migration_missing') + '</p>'
           : '') +
@@ -3168,30 +3351,173 @@
       qa('.switch', host).forEach(function (sw) {
         sw.addEventListener('click', function () { sw.classList.toggle('on'); });
       });
-      q('#st-save').addEventListener('click', function () {
+      /* ---------- Run 18: shared save helpers ---------- */
+      /* Root-cause fix (Run 18): errors are ALWAYS Error objects — the
+         Run 17 handler threw plain strings (dbErr(...)), so the catch
+         showed the generic "Something went wrong" instead of the real
+         Postgres message. */
+      function dbErr(err, table) {
+        var msg = (err && err.message) || (typeof err === 'string' ? err : '') || I.t('error_generic');
+        var hint = '';
+        if ((err && err.code === 'PGRST204') || /Could not find the/.test(msg)) {
+          hint = ' ' + I.t('ad_set_err_col_hint');
+        } else if ((err && err.code === '42501') || /permission denied|row-level security/i.test(msg)) {
+          hint = ' ' + I.t('ad_set_err_grant_hint');
+        }
+        return new Error(I.t(table === 'site_settings' ? 'ad_set_err_site' : table === 'homepage_settings' ? 'ad_set_err_home' : 'error_generic', { msg: msg }) + hint);
+      }
+      /* Update one row; if the database is missing a column (older schema
+         vintage — PGRST204 names it), retry ONCE without that column and
+         report what was skipped. Nothing is silently lost: the caller
+         surfaces the skipped list. */
+      function updateWithColumnFallback(table, payload) {
+        function attempt(pl) {
+          return sb.from(table).update(pl).eq('id', 1).then(function (res) {
+            return { res: res, pl: pl };
+          });
+        }
+        return attempt(payload).then(function (r1) {
+          if (!r1.res.error) return { error: null, skipped: [] };
+          var m = /Could not find the '([a-zA-Z0-9_]+)' column/.exec(r1.res.error.message || '');
+          if (!m || !(m[1] in r1.pl)) throw dbErr(r1.res.error, table);
+          var pl2 = Object.assign({}, r1.pl);
+          delete pl2[m[1]];
+          return attempt(pl2).then(function (r2) {
+            if (r2.res.error) throw dbErr(r2.res.error, table);
+            return { error: null, skipped: [m[1]] };
+          });
+        });
+      }
+      function verifySection(table, submitted, keys) {
+        return sb.from(table).select('*').eq('id', 1).single().then(function (rs) {
+          if (rs.error) throw dbErr(rs.error, table);
+          var saved = rs.data || {};
+          var mismatch = [];
+          keys.forEach(function (k) {
+            var want = submitted[k];
+            var got = saved[k];
+            if (typeof want === 'number') { if (Number(got) !== want) mismatch.push(k); return; }
+            if (String(got === null || got === undefined ? '' : got) !== String(want === null || want === undefined ? '' : want)) mismatch.push(k);
+          });
+          if (mismatch.length) throw new Error(I.t('ad_set_verify_fail', { fields: mismatch.slice(0, 3).join(', ') }));
+          return true;
+        });
+      }
+      function settingsNote(el, text) { if (el) el.textContent = text || ''; }
+      /* Run 18: section saves must NOT re-render the whole page — that
+         silently discarded unsaved edits in the OTHER sections. Instead the
+         dirty baseline is rebased for the saved fields only, so remaining
+         edits elsewhere keep their "Unsaved changes" warning. */
+      function saveSuccess(host, sectionIds) {
+        cache.settings = null; cache.homepage = null;
+        if (typeof DB !== 'undefined' && DB.getSettings) DB.getSettings({ fresh: true }).catch(function () {});
+        UI.toast(I.t('ad_set_saved_verified'), 'ok');
+        try {
+          if (sectionIds && settingsBaseline !== null) {
+            var cur = JSON.parse(settingsSnapshot());
+            var base = JSON.parse(settingsBaseline);
+            sectionIds.forEach(function (id) { base[id] = cur[id]; });
+            settingsBaseline = JSON.stringify(base);
+            settingsIsDirty = settingsSnapshot() !== settingsBaseline;
+            settingsDirty = { skip: false };
+            settingsSyncDirty();
+          } else {
+            settingsDirty = { skip: true };
+            renderSettings(host);
+          }
+        } catch (e) {
+          settingsDirty = { skip: true };
+          renderSettings(host);
+        }
+      }
+      function saveFail(btn, err, errNote) {
+        var msg = typeof err === 'string' ? err : ((err && err.message) || I.t('error_generic'));
+        btn.disabled = false;
+        btn.textContent = I.t('ad_set_save_changes');
+        settingsNote(errNote, msg);
+        UI.toast(msg, 'error');
+        console.error('[settings save]', err);
+      }
+
+      /* ---------- Brand section: dedicated Save Changes ---------- */
+      q('#st-save-brand').addEventListener('click', function () {
         if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
-        var btn = this;
-        var errNote = q('#st-err-note');
+        var btn = this, errNote = q('#st-err-note-brand');
         btn.disabled = true;
         btn.textContent = I.t('ad_set_saving');
-        if (errNote) errNote.textContent = '';
-        var logoFile = q('#st-logo').files[0];
-        var removeLogo = !!q('#st-logo-remove') && q('#st-logo-remove').classList.contains('on');
-
-        /* The exact values we intend to persist — collected ONCE, then
-           verified against a fresh database read after the update. */
+        settingsNote(errNote, '');
         var submitted = {
           brand_name_en: val(f('brand-en')),
           brand_name_ar: val(f('brand-ar')),
           tagline_en: val(f('tag-en')),
-          tagline_ar: val(f('tag-ar')),
+          tagline_ar: val(f('tag-ar'))
+        };
+        var BRAND_KEYS = Object.keys(submitted);
+        var oldLogoUrl = (s && s.logo_url) || '';
+        var uploadedLogoUrl = null;
+        var logoFile = q('#st-logo').files[0];
+        var removeLogo = !!q('#st-logo-remove') && q('#st-logo-remove').classList.contains('on');
+        var pre;
+        if (logoFile) {
+          pre = DB.admin.uploadImage('brand', 'logo', logoFile).then(function (url) {
+            uploadedLogoUrl = url;
+            return { logo_url: url };
+          });
+        } else if (removeLogo && oldLogoUrl) {
+          pre = Promise.resolve({ logo_url: null });
+        } else {
+          pre = Promise.resolve(null);
+        }
+        pre.then(function (extra) {
+          var payload = Object.assign({}, submitted, extra || {});
+          return updateWithColumnFallback('site_settings', payload).then(function (r) {
+            return verifySection('site_settings', Object.assign({}, submitted, { logo_url: extra ? extra.logo_url : undefined }), BRAND_KEYS.concat(extra && extra.logo_url !== undefined ? ['logo_url'] : []));
+          });
+        }).then(function () {
+          if (uploadedLogoUrl && oldLogoUrl && oldLogoUrl !== uploadedLogoUrl) DB.admin.removeIfUnreferenced(oldLogoUrl);
+          if (removeLogo && oldLogoUrl && !logoFile) DB.admin.removeIfUnreferenced(oldLogoUrl);
+          var logoChanged = !!(uploadedLogoUrl || (removeLogo && oldLogoUrl));
+          saveSuccess(host, logoChanged ? null : ['brand-en','brand-ar','tag-en','tag-ar','logo-file']);
+        }).catch(function (err) {
+          if (uploadedLogoUrl) DB.admin.rollbackUploads([uploadedLogoUrl]);
+          saveFail(btn, err, errNote);
+        });
+      });
+
+      /* ---------- Contact section: dedicated Save Changes ---------- */
+      q('#st-save-contact').addEventListener('click', function () {
+        if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
+        var btn = this, errNote = q('#st-err-note-contact');
+        btn.disabled = true;
+        btn.textContent = I.t('ad_set_saving');
+        settingsNote(errNote, '');
+        var submitted = {
           contact_email: val(f('email')),
           contact_phone: val(f('phone')),
           whatsapp_number: val(f('wa')).replace(/[^0-9]/g, ''),
+          instagram_url: val(f('ig')),
           whatsapp_message_en: val(f('wa-msg-en')),
           whatsapp_message_ar: val(f('wa-msg-ar')),
-          instagram_url: val(f('ig')),
-          working_hours: val(f('hours')),
+          working_hours: val(f('hours'))
+        };
+        var CONTACT_KEYS = Object.keys(submitted);
+        updateWithColumnFallback('site_settings', submitted).then(function (r) {
+          return verifySection('site_settings', submitted, CONTACT_KEYS);
+        }).then(function () {
+          saveSuccess(host, ['email','phone','wa','ig','wa-msg-en','wa-msg-ar','hours']);
+        }).catch(function (err) {
+          saveFail(btn, err, errNote);
+        });
+      });
+
+      /* ---------- Global Save Changes: Store + Ribbon + Homepage titles ---------- */
+      q('#st-save').addEventListener('click', function () {
+        if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
+        var btn = this, errNote = q('#st-err-note');
+        btn.disabled = true;
+        btn.textContent = I.t('ad_set_saving');
+        settingsNote(errNote, '');
+        var submitted = {
           show_subcategories: swVal('sw-subs'),
           show_flash_sales: swVal('sw-flash'),
           show_featured: swVal('sw-feat'),
@@ -3208,42 +3534,7 @@
           bestsellers_title_en: val(f('best-en')), bestsellers_title_ar: val(f('best-ar')),
           home_categories_sub_en: val(f('catsub-en')), home_categories_sub_ar: val(f('catsub-ar'))
         };
-
-        function dbErr(err, table) {
-          var msg = (err && err.message) || I.t('error_generic');
-          var hint = '';
-          if ((err && err.code === 'PGRST204') || /Could not find the/.test(msg)) {
-            hint = I.t('ad_set_err_col_hint');
-          } else if ((err && err.code === '42501') || /permission denied|row-level security/i.test(msg)) {
-            hint = I.t('ad_set_err_grant_hint');
-          }
-          return I.t(table === 'site_settings' ? 'ad_set_err_site' : 'ad_set_err_home', { msg: msg }) + (hint ? ' ' + hint : '');
-        }
-        function verify() {
-          /* Re-read both rows and confirm the DB holds exactly what we sent. */
-          return Promise.all([
-            sb.from('site_settings').select('*').eq('id', 1).single(),
-            sb.from('homepage_settings').select('*').eq('id', 1).single()
-          ]).then(function (rs) {
-            if (rs[0].error) throw dbErr(rs[0].error, 'site_settings');
-            if (rs[1].error) throw dbErr(rs[1].error, 'homepage_settings');
-            var saved = rs[0].data || {}, savedHome = rs[1].data || {};
-            var mismatch = [];
-            Object.keys(submitted).forEach(function (k) {
-              var want = submitted[k];
-              var got = (k in saved) ? saved[k] : savedHome[k];
-              if (typeof want === 'number') { if (Number(got) !== want) mismatch.push(k); return; }
-              if (String(got === null || got === undefined ? '' : got) !== String(want)) mismatch.push(k);
-            });
-            if (mismatch.length) throw new Error(I.t('ad_set_verify_fail', { fields: mismatch.slice(0, 3).join(', ') }));
-            return true;
-          });
-        }
-
-        /* site_settings payload (site_settings keys only) */
-        var SITE_KEYS = ['brand_name_en','brand_name_ar','tagline_en','tagline_ar','contact_email',
-          'contact_phone','whatsapp_number','whatsapp_message_en','whatsapp_message_ar','instagram_url',
-          'working_hours','show_subcategories','show_flash_sales','show_featured','show_bestsellers',
+        var SITE_KEYS = ['show_subcategories','show_flash_sales','show_featured','show_bestsellers',
           'show_shade_prices','payment_simulation','shipping_fee','promo_ribbon_enabled',
           'promo_ribbon_text_en','promo_ribbon_text_ar','promo_ribbon_color'];
         var HOME_KEYS = ['flash_title_en','flash_title_ar','featured_title_en','featured_title_ar',
@@ -3251,75 +3542,22 @@
         var sitePayload = {}, homePayload = {};
         SITE_KEYS.forEach(function (k) { sitePayload[k] = submitted[k]; });
         HOME_KEYS.forEach(function (k) { homePayload[k] = submitted[k]; });
-
-        /* Storage-cleanup run: remember the previous logo so it can be
-           removed once the new one is safely referenced, and track the
-           fresh upload for rollback if the settings update fails. */
-        var oldLogoUrl = (s && s.logo_url) || '';
-        var uploadedLogoUrl = null;
-        var logoExtra = {};
-        if (logoFile) {
-          logoExtra = DB.admin.uploadImage('brand', 'logo', logoFile).then(function (url) {
-            uploadedLogoUrl = url;
-            return { logo_url: url };
-          });
-        } else if (removeLogo && oldLogoUrl) {
-          logoExtra = Promise.resolve({ logo_url: null });
-        } else {
-          logoExtra = Promise.resolve(null);
-        }
-
-        Promise.resolve(logoExtra).then(function (extra) {
-          var siteQ = sb.from('site_settings').update(Object.assign(sitePayload, extra || {})).eq('id', 1);
-          var homeQ = sb.from('homepage_settings').update(homePayload).eq('id', 1);
-          return Promise.all([siteQ, homeQ]).then(function (results) {
-            /* BOTH tables must confirm; report the failing one precisely. */
-            if (results[0].error) throw dbErr(results[0].error, 'site_settings');
-            if (results[1].error) throw dbErr(results[1].error, 'homepage_settings');
-            /* Partial-failure guard: PostgREST can report per-row errors
-               only through the error fields above — anything else means
-               both updates were accepted. Verify the persisted values. */
-            return verify();
-          });
-        }).then(function () {
-          if (uploadedLogoUrl && oldLogoUrl && oldLogoUrl !== uploadedLogoUrl) {
-            DB.admin.removeIfUnreferenced(oldLogoUrl);
-          }
-          if (removeLogo && oldLogoUrl && !logoFile) {
-            DB.admin.removeIfUnreferenced(oldLogoUrl);
-          }
-          cache.settings = null; cache.homepage = null;
-          /* Warm the shared settings cache with the fresh values so any
-             storefront render on this session reads the saved switch
-             immediately (customers get it on their next page load). */
-          if (typeof DB !== 'undefined' && DB.getSettings) DB.getSettings({ fresh: true }).catch(function () {});
-          UI.toast(I.t('ad_set_saved_verified'), 'ok');
-          settingsDirty = { skip: true };
-          renderSettings(host);
-        }).catch(function (err) {
-          if (uploadedLogoUrl) DB.admin.rollbackUploads([uploadedLogoUrl]);
-          btn.disabled = false;
-          btn.textContent = I.t('ad_set_save_changes');
-          if (errNote) errNote.textContent = err.message || I.t('error_generic');
-          UI.toast(err.message || I.t('error_generic'), 'error');
-          console.error('[settings save]', err);
-        });
-      });
-
-      var logoRemoveBtn = q('#st-logo-remove');
-      if (logoRemoveBtn) logoRemoveBtn.addEventListener('click', function () {
-        var b = logoRemoveBtn, note = q('#st-logo-remove-note');
-        UI.confirm({ title: I.t('ad_set_logo_remove_title'), text: I.t('ad_set_logo_remove_msg'), okLabel: I.t('ad_set_logo_remove'), danger: true })
-          .then(function (ok) {
-            if (!ok) return;
-            b.textContent = I.t('ad_set_logo_remove_on');
-            sb.from('site_settings').update({ logo_url: null }).eq('id', 1).then(function (r) {
-              if (r.error) { note.textContent = r.error.message || I.t('error_generic'); b.textContent = I.t('ad_set_logo_remove'); return; }
-              DB.admin.removeIfUnreferenced(oldLogoUrlFromRender(s));
-              settingsDirty = { skip: true };
-              renderSettings(host);
+        updateWithColumnFallback('site_settings', sitePayload).then(function (rSite) {
+          return updateWithColumnFallback('homepage_settings', homePayload).then(function (rHome) {
+            return verifySection('site_settings', submitted, SITE_KEYS).then(function () {
+              return verifySection('homepage_settings', submitted, HOME_KEYS);
+            }).then(function () {
+              return (rSite.skipped.length || rHome.skipped.length)
+                ? I.t('ad_set_partial_skip', { fields: rSite.skipped.concat(rHome.skipped).join(', ') })
+                : '';
             });
           });
+        }).then(function (skippedNote) {
+          settingsNote(errNote, skippedNote || '');
+          saveSuccess(host, ['shipping','ribbon-en','ribbon-ar','ribbon-color','sw-subs','sw-flash','sw-feat','sw-best','sw-shade-prices','sw-sim','sw-ribbon','flash-en','flash-ar','feat-en','feat-ar','best-en','best-ar','catsub-en','catsub-ar']);
+        }).catch(function (err) {
+          saveFail(btn, err, errNote);
+        });
       });
 
       /* ---- unsaved-changes tracking (Run 17) ---- */
