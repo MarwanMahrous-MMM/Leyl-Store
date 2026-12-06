@@ -548,6 +548,23 @@
     { key: 'flash', label: 'nav_flash', href: 'shop.html?cat=flash', match: function (u) { return u.pathname.endsWith('/shop.html') && u.search.indexOf('cat=flash') !== -1; } }
   ];
 
+  function wordmarkHtml(s) {
+    var name = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en || 'Blush Beauty') : (s.brand_name_en || s.brand_name_ar || 'Blush Beauty');
+    var words = String(name).trim().split(/\s+/);
+    var main = words.shift() || 'Blush';
+    var sub = words.join(' ') || 'Beauty';
+    return '<span class="brand-main">' + esc(main) + '</span><span class="brand-sub">' + esc(sub) + '</span>';
+  }
+  /* Run 19: the wordmark follows the active language immediately — the
+     saved ARABIC business name appears as soon as the UI switches to AR. */
+  window.addEventListener('bb:lang', function () {
+    var s = (window.BB_BRAND && BB_BRAND.cached()) || {};
+    var slot = document.querySelector('[data-brand-slot]');
+    if (slot) slot.innerHTML = wordmarkHtml(s);
+    var foot = document.querySelector('.foot-logo');
+    if (foot) foot.innerHTML = wordmarkHtml(s);
+  });
+
   function renderHeader() {
     var host = document.getElementById('site-header');
     if (!host) return;
@@ -730,6 +747,13 @@
       markActiveNav();
     });
 
+    /* Run 19: the wordmark is pre-filled from the PERSISTENT settings
+       cache synchronously (brand.js) — the saved business name renders
+       before first paint and "Blush Beauty" never flashes. */
+    var preSlot = host.querySelector('[data-brand-slot]');
+    if (preSlot && window.BB_BRAND && window.BB_BRAND.cached()) {
+      preSlot.innerHTML = wordmarkHtml(window.BB_BRAND.cached());
+    }
     /* brand + demo banner from settings. The wordmark ALWAYS keeps its
        two-part typography ("Blush" large, "Beauty" small): the old code
        collapsed the configured name into ONE brand-main span (or replaced
@@ -738,11 +762,7 @@
     DB.getSettings().then(function (s) {
       var slot = host.querySelector('[data-brand-slot]');
       if (!slot) return;
-      var name = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en || 'Blush Beauty') : (s.brand_name_en || s.brand_name_ar || 'Blush Beauty');
-      var words = String(name).trim().split(/\s+/);
-      var main = words.shift() || 'Blush';
-      var sub = words.join(' ') || 'Beauty';
-      slot.innerHTML = '<span class="brand-main">' + esc(main) + '</span><span class="brand-sub">' + esc(sub) + '</span>';
+      slot.innerHTML = wordmarkHtml(s);
     }).catch(function () { /* keep default wordmark */ });
 
     if (DB.mode === 'demo') {
@@ -786,7 +806,7 @@
     host.innerHTML =
       '<div class="container footer-grid">' +
       '<div class="foot-brand">' +
-      '<p class="foot-logo"><span class="brand-main">BLUSH</span><span class="brand-sub">BEAUTY</span></p>' +
+      '<p class="foot-logo">' + wordmarkHtml(window.BB_BRAND && window.BB_BRAND.cached() ? window.BB_BRAND.cached() : {}) + '</p>' +
       '<p class="foot-about" data-foot-about></p>' +
       '</div>' +
       '<div class="foot-col">' +

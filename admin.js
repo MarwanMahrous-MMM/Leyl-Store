@@ -851,10 +851,14 @@
         if (themeDraftDirty() && !window.confirm(I.t('th_preset_apply_confirm'))) return;
         var p = findPresetByKey(b.dataset.presetApply);
         if (!p) return;
-        state.themeDraft = Object.assign({ __preset: b.dataset.presetApply }, stripPresetMeta(p.config));
+        var presetCfg = Object.assign({ __preset: b.dataset.presetApply }, stripPresetMeta(p.config));
+        themeAuditConfirm(presetCfg, I.t('th_audit_action_apply')).then(function (go) {
+          if (!go) return;
+        state.themeDraft = presetCfg;
         window.BB_THEME.apply(state.themeDraft);
         pushDraftToFrame();
         publishTheme();
+        });
       });
     });
     qa('[data-preset-overwrite]').forEach(function (b) {
@@ -1152,13 +1156,34 @@
   }
 
   /* ---------- contrast validation (non-blocking warnings) ---------- */
-  var THEME_CONTRAST_PAIRS = [
-    ['navbar-text', 'navbar-bg'], ['navbar-logo', 'navbar-bg'], ['navbar-active-underline', 'navbar-bg'],
-    ['body-text', 'page-bg'], ['heading-color', 'page-bg'],
-    ['footer-text', 'footer-bg'], ['footer-link', 'footer-bg'],
-    ['drawer-link', 'drawer-bg'], ['drawer-active-text', 'drawer-bg'],
-    ['wheel-label-text', 'wheel-palette-1'], ['price-color', 'product-card-bg']
-  ];
+  /* Run 19: the pairs list is driven by the theme engine's WCAG PAIRINGS
+     (fg, bg order here) — the old list referenced dead token names
+     ('page-bg', 'product-card-bg') so several warnings never fired. */
+  var THEME_CONTRAST_PAIRS = (window.BB_THEME && window.BB_THEME.PAIRINGS
+    ? window.BB_THEME.PAIRINGS.map(function (p) { return [p[1], p[0]]; })
+    : []).concat([
+    ['wheel-label-text', 'wheel-palette-1'], ['price-color', 'bg-product'],
+    ['body-text', 'bg-home'], ['heading-color', 'bg-shop']
+  ]);
+  /* audit a draft against ALL engine pairs (for apply/publish warnings) */
+  function themeAuditWarn(map) {
+    var f = window.BB_THEME && window.BB_THEME.audit ? window.BB_THEME.audit(map) : [];
+    return f.filter(function (x) { return x.bg + '/' + x.fg !== 'drawer-bg/drawer-link' || true; });
+  }
+  function themeAuditConfirm(map, actionLabel) {
+    var f = themeAuditWarn(map);
+    if (!f.length) return Promise.resolve(true);
+    var list = f.slice(0, 3).map(function (x) {
+      return x.bg + ' / ' + x.fg + (x.ratio ? ' (' + x.ratio.toFixed(2) + ':1)' : ' (invalid color)');
+    }).join(', ');
+    var more = f.length > 3 ? ' +' + (f.length - 3) : '';
+    return UI.confirm({
+      title: I.t('th_audit_title'),
+      text: I.t('th_audit_text', { n: String(f.length), list: list + more, action: actionLabel }),
+      okLabel: I.t('th_audit_ok'),
+      cancelLabel: I.t('th_audit_cancel')
+    });
+  }
   function themeContrastWarn(token, it) {
     var pairs = [];
     var m = /^btn-([a-z0-9-]+)-(text|hover-text|active-text|dis-text|icon)$/.exec(token);
@@ -1206,6 +1231,8 @@
 
   function publishTheme() {
     var btn = q('#th-publish');
+    themeAuditConfirm(state.themeDraft || {}, I.t('th_audit_action_publish')).then(function (go) {
+      if (!go) return;
     btn.disabled = true;
     DB.saveThemeConfig(Object.assign({}, state.themeDraft)).then(function () {
       state.themeActive = Object.assign({}, state.themeDraft);
@@ -1222,6 +1249,7 @@
     }).catch(function (e) {
       btn.disabled = false;
       UI.toast(I.t('ad_theme_publish_fail') + ' ' + (e && e.message ? e.message : ''), 'error');
+    });
     });
   }
 
@@ -3235,8 +3263,10 @@
         '<input class="input is-ltr" id="st-shipping" inputmode="decimal" value="' + esc(s.shipping_fee) + '"></div>' +
         '</div>' +
 
-        '<div class="adm-card"><h2>' + I.t('ad_set_ribbon') + '</h2>' +
+        '<div class="adm-card"><div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + I.t('ad_set_ribbon') + '</h2>' +
+        '<button type="button" class="btn btn-primary btn-sm b-save" id="st-save-ribbon">' + I.t('ad_set_save_changes') + '</button></div>' +
         '<p class="hint mb-2">' + I.t('ad_set_ribbon_hint') + '</p>' +
+        '<p class="hint mb-2" id="st-err-note-ribbon" style="color:var(--danger)"></p>' +
         switchRow('sw-ribbon', I.t('ad_set_ribbon_enable'), s.promo_ribbon_enabled !== false) +
         '<div class="adm-form-grid g2 mt-2">' +
         field(f('ribbon-en'), I.t('ad_set_ribbon_text_en'), s.promo_ribbon_text_en) +
@@ -3505,6 +3535,29 @@
           return verifySection('site_settings', submitted, CONTACT_KEYS);
         }).then(function () {
           saveSuccess(host, ['email','phone','wa','ig','wa-msg-en','wa-msg-ar','hours']);
+        }).catch(function (err) {
+          saveFail(btn, err, errNote);
+        });
+      });
+
+      /* ---------- Promo Ribbon section: dedicated Save Changes (Run 19) ---------- */
+      q('#st-save-ribbon').addEventListener('click', function () {
+        if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
+        var btn = this, errNote = q('#st-err-note-ribbon');
+        btn.disabled = true;
+        btn.textContent = I.t('ad_set_saving');
+        settingsNote(errNote, '');
+        var submitted = {
+          promo_ribbon_enabled: swVal('sw-ribbon'),
+          promo_ribbon_text_en: val(f('ribbon-en')),
+          promo_ribbon_text_ar: val(f('ribbon-ar')),
+          promo_ribbon_color: val(f('ribbon-color')) || '#F72585'
+        };
+        var RIBBON_KEYS = Object.keys(submitted);
+        updateWithColumnFallback('site_settings', submitted).then(function () {
+          return verifySection('site_settings', submitted, RIBBON_KEYS);
+        }).then(function () {
+          saveSuccess(host, ['sw-ribbon', 'ribbon-en', 'ribbon-ar', 'ribbon-color']);
         }).catch(function (err) {
           saveFail(btn, err, errNote);
         });
@@ -3870,7 +3923,18 @@
         DB.admin.cleanupRun().then(function (res) {
           if (res.error) throw res.error;
           cache.products = cache.orders = cache.customers = null;
-          UI.toast(I.t('ad_demo_done'), 'ok');
+          /* Run 19: demo image URLs returned by the RPC are cleaned through
+             the EXISTING reference-counted remover — images still referenced
+             by genuine records are preserved automatically, and the private
+             payment-proofs bucket is never touched. */
+          var urls = (res.data && res.data.image_urls) || [];
+          var chain = Promise.resolve();
+          urls.forEach(function (u) {
+            chain = chain.then(function () { return DB.admin.removeIfUnreferenced(u); });
+          });
+          return chain.then(function () { return urls.length; });
+        }).then(function (n) {
+          UI.toast(I.t('ad_demo_done') + (n ? ' (' + I.t('ad_demo_storage_clean', { n: String(n) }) + ')' : ''), 'ok');
           renderDemo(host);
         }).catch(function (err) { UI.toast(err.message || I.t('error_generic'), 'error'); });
       });

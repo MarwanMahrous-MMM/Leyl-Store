@@ -157,6 +157,7 @@
       featured: !!row.is_featured,
       bestseller: !!row.is_bestseller,
       flash: !!row.is_flash_sale,
+      isDemo: !!row.is_demo, /* Run 19: surface the demo marker (admin cleanup UX + tests) */
       sales: Number(row.sales_count) || 0,
       createdAt: row.created_at,
       images: images,
@@ -229,10 +230,22 @@
      of prices inside shade buttons/cards — it never changes the actual
      selling price, which always comes from the shade/product data. */
   var shadePricesVisible = true;
+  /* Run 19: persistent settings cache for brand.js — the tab title,
+     favicon and wordmark apply the SAVED brand synchronously on every
+     page load, so the default name never flashes before the saved one. */
+  function publishSettingsCache(s) {
+    try {
+      if (s && typeof s === 'object') {
+        localStorage.setItem('bb_settings_cache', JSON.stringify(s));
+        window.dispatchEvent(new CustomEvent('bb:settings'));
+      }
+    } catch (e) { /* private mode etc. */ }
+  }
   function getSettings(opts) {
     opts = opts || {};
     if (MODE === 'demo') {
       shadePricesVisible = DEMO.settings.show_shade_prices !== false;
+      publishSettingsCache(DEMO.settings);
       return Promise.resolve(Object.assign({}, DEMO.settings));
     }
     if (!opts.fresh && settingsCache && Date.now() - settingsAt < 60000) {
@@ -244,6 +257,7 @@
         settingsCache = res.data;
         settingsAt = Date.now();
         shadePricesVisible = res.data.show_shade_prices !== false;
+        publishSettingsCache(res.data);
         return Object.assign({}, res.data);
       });
   }

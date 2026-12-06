@@ -1,4 +1,4 @@
-# Supabase SQL Execution Guide — Run 18
+# Supabase SQL Execution Guide — Run 19
 
 > **TL;DR: Run 18 requires ONE corrective SQL execution —
 > `NO PUBLISH Migration - Corrective Settings Columns.sql`** — it adds the
@@ -11,40 +11,38 @@
 
 ---
 
-## 0. Run 18 — NEW SQL requiring your manual execution
+## 0. Run 19 — NEW SQL requiring your manual execution
 
-**File:** `NO PUBLISH Migration - Corrective Settings Columns.sql` — **CORRECTIVE** (this is the one file Run 18 needs).
+**File:** `NO PUBLISH Migration - Corrective Demo Cleanup Function.sql` — **CORRECTIVE** (one file for Run 19).
 
-**Why:** your database predates several Settings columns (most importantly
-`site_settings.show_shade_prices`). Every Settings save was failing with
-PostgREST PGRST204 ("Could not find the 'show_shade_prices' column"), which
-surfaced as "Something went wrong. Please try again." in the dashboard, and
-the Store Configuration warning you saw was the app correctly detecting the
-missing column — but naming the wrong migration file. This corrective file
-adds ALL Settings-page columns with `ADD COLUMN IF NOT EXISTS` using the
-same types/defaults as the current schema.
+**Why:** the demo-cleanup error `Could not find the function public.cleanup_demo_data
+without parameters in the schema cache` happened because the zero-argument
+`public.cleanup_demo_data()` function was NEVER CREATED — the base schema granted
+execute on it and the frontend always called it with no arguments, but the CREATE
+FUNCTION statement for that exact signature was never shipped. This file creates it:
+admin-only (gated on am_i_admin() INSIDE the function), deletes ONLY rows marked
+`is_demo = true` in FK-safe order (orders → products → customers → banners; all
+children cascade), returns the deleted counts AND the demo image URLs, which the
+frontend then cleans through the EXISTING reference-counted Storage helpers (shared
+images are preserved automatically; the private payment-proofs bucket is never touched).
 
-- **Idempotent and safe**: on an up-to-date database it is a NO-OP.
-- **Nothing is re-run**: the Shade Price Display migration you already
-  executed is UNRELATED and is NOT part of this file. Do not run it again.
-- **No data touched**: only adds columns; existing rows, presets, logos and
-  the Run 16/17 color columns are unaffected.
+- Idempotent (`create or replace`), no RLS policy weakened, no service-role key used.
+- No other database changes are needed for Run 19: the contrast/theme fixes are
+  code-only, and dynamic branding reads the EXISTING Brand Settings.
 
 **Verification:**
 ```sql
-select show_shade_prices, payment_simulation, shipping_fee,
-       promo_ribbon_enabled from site_settings where id = 1;
-select flash_title_en, home_categories_sub_ar from homepage_settings where id = 1;
+select proname, pronargs from pg_proc
+  where pronamespace = 'public'::regnamespace and proname = 'cleanup_demo_data';
+-- one row, pronargs = 0
+select has_function_privilege('authenticated', 'public.cleanup_demo_data()', 'execute');
+-- true
 ```
-Both must return values. Then: Admin → Settings → Store Configuration — the
-migration warning is gone and the switches save.
+Then: Admin → Demo Data → the preview counts load and DELETE DEMO DATA (typed
+confirmation) reports the deleted counts.
 
-**Run 18's WebP conversion needs NO database changes and NO Storage policy
-changes** — WebP files upload through the exact same buckets/paths; the
-`.webp` extension is stored as plain text in the existing URL columns.
-
-**Run 17's migration** (`NO PUBLISH Migration - Preset Descriptions.sql`)
-is still required if you have not run it yet.
+**Run 18's corrective migration** (`NO PUBLISH Migration - Corrective Settings
+Columns.sql`) is still required if you have not run it yet.
 
 ---
 
@@ -112,7 +110,8 @@ is still required if you have not run it yet.
 12. `NO PUBLISH Migration - Public Read Grants and Policies.sql`
 13. `NO PUBLISH Migration - Theme Customization.sql` (Run 16)
 14. `NO PUBLISH Migration - Preset Descriptions.sql` (Run 17)
-15. `NO PUBLISH Migration - Corrective Settings Columns.sql` (Run 18 — no-op on a fresh DB, listed for completeness)
+15. `NO PUBLISH Migration - Corrective Settings Columns.sql` (Run 18)
+16. `NO PUBLISH Migration - Corrective Demo Cleanup Function.sql` (Run 19)
 
 pgcrypto is NEVER needed (Run 14.1 correction).
 

@@ -135,6 +135,13 @@
 
     if (s.promo_ribbon_enabled === false) { sec.hidden = true; return; }
 
+    /* Run 19: whatever background color is saved for the ribbon, its text
+       uses a WCAG-readable tone derived from that background (never
+       invisible). */
+    var ribBg = s.promo_ribbon_color || '#F72585';
+    if (window.BB_THEME && BB_THEME.readableAgainst) {
+      ribbon.style.color = BB_THEME.readableAgainst(ribBg);
+    }
     var textEn = s.promo_ribbon_text_en || RIBBON_DEFAULT_TEXT;
     var text = I.lang === 'ar' ? (s.promo_ribbon_text_ar || textEn) : textEn;
     var color = s.promo_ribbon_color || RIBBON_DEFAULT_COLOR;

@@ -3,9 +3,10 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Shop &mdash; Blush Beauty</title>
+  <title>Shop | Blush Beauty</title>
   <meta name="description" content="Browse makeup and perfumes at Blush Beauty — filter by category, price and availability.">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' fill='%23F1E4E2'/%3E%3Ctext x='32' y='44' font-family='Georgia,serif' font-size='36' fill='%232C2823' text-anchor='middle'%3EB%3C/text%3E%3C/svg%3E">
+  <script src="brand.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Alexandria:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -21,10 +22,13 @@
 
   <main id="main">
     <div class="container page-head">
-      <nav class="breadcrumb" aria-label="Breadcrumb">
+      <nav class="breadcrumb" id="shop-crumb" aria-label="Breadcrumb">
         <a href="index.html" data-i18n="pdp_breadcrumb_home"></a>
         <span class="sep">/</span>
         <span id="crumb-current" data-i18n="shop_title"></span>
+        <!-- Run 19: re-rendered by shop.js renderCrumb() -> Home / Shop / <Category> -->
+        <!-- Run 19: fully re-rendered by shop.js renderCrumb() -->
+        <span id="shop-crumb" hidden></span>
       </nav>
       <h1 class="display-1" data-i18n="shop_title"></h1>
     </div>

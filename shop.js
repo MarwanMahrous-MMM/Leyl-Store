@@ -310,9 +310,34 @@
     });
   }
 
+  function renderCrumb() {
+    /* Run 19: the tracker showed a constant "Home / Shop" because the
+       category was never read. Now: Home / Shop / <Category> — the 'flash'
+       pseudo-category AND any admin-created slug included. Re-renders on
+       language switch (bb:lang) and on Back/Forward (popstate). */
+    var nav = document.getElementById('shop-crumb');
+    if (!nav) return;
+    var html = '<a href="index.html">' + UI.esc(I.t('pdp_breadcrumb_home')) + '</a><span class="sep">/</span>';
+    var catLabel = '';
+    if (state.cat === 'flash') catLabel = I.t('nav_flash');
+    else if (state.cat && state.cat !== 'all') {
+      var cat = (shopCats || []).filter(function (x) { return x.slug === state.cat; })[0];
+      catLabel = cat ? (I.lang === 'ar' ? (cat.name_ar || cat.name_en) : (cat.name_en || cat.name_ar)) : state.cat;
+    }
+    if (catLabel) {
+      html += '<a href="shop.html">' + UI.esc(I.t('shop_title')) + '</a>' +
+        '<span class="sep">/</span><span>' + UI.esc(catLabel) + '</span>';
+    } else {
+      html += '<span>' + UI.esc(I.t('shop_title')) + '</span>';
+    }
+    nav.innerHTML = html;
+  }
+  window.addEventListener('bb:lang', renderCrumb);
+  window.addEventListener('popstate', function () { readUrl(); render(); });
+
   function render() {
     readUrl();
-    document.getElementById('crumb-current').textContent = I.t('shop_title');
+    renderCrumb();
     if (state.q) {
       var head = document.querySelector('.page-head h1');
       if (head) head.textContent = '"' + state.q + '"';
@@ -331,6 +356,7 @@
          no code change, and an unknown/renamed slug falls back to All
          instead of silently resetting after the products load. */
       shopCats = cats.filter(function (c) { return !c.parent_id && c.is_active; });
+      renderCrumb(); /* Run 19: category label now known */
       if (state.cat !== 'all' && state.cat !== 'flash' &&
           !shopCats.some(function (c) { return c.slug === state.cat; })) {
         state.cat = 'all';

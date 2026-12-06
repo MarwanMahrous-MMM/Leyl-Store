@@ -875,7 +875,13 @@
       th_preset_save_btn: 'Save current colors as preset',
       th_preset_saved: 'Custom preset saved.',
       th_preset_name_required: 'Give the preset a name (up to 80 characters).',
-      th_picker_title: 'Pick a color',
+      ad_demo_storage_clean: '{n} unused demo image(s) removed from Storage',
+      th_audit_title: 'Contrast warning',
+      th_audit_text: '{n} color combination(s) fail WCAG contrast before {action}: {list}. Text may be hard to read. You can still continue and adjust the colors afterwards.',
+      th_audit_ok: 'Continue anyway',
+      th_audit_cancel: 'Review colors',
+      th_audit_action_apply: 'applying this preset',
+      th_audit_action_publish: 'publishing',
       th_picker_apply: 'Pick / Apply',
       th_picker_cancel: 'Cancel',
       th_picker_new: 'New color',
@@ -1823,7 +1829,13 @@
       th_preset_save_btn: 'حفظ الألوان الحالية كثيم',
       th_preset_saved: 'تم حفظ الثيم المخصص.',
       th_preset_name_required: 'اكتبي اسم الثيم (حتى 80 حرفاً).',
-      th_picker_title: 'اختاري لوناً',
+      ad_demo_storage_clean: 'تم حذف {n} صورة تجريبية غير مستخدمة من التخزين',
+      th_audit_title: 'تحذير التباين',
+      th_audit_text: '{n} مجموعة ألوان تفشل في معيار WCAG قبل {action}: {list}. قد يصعب قراءة النص. يمكنك المتابعة وتعديل الألوان لاحقاً.',
+      th_audit_ok: 'المتابعة على أي حال',
+      th_audit_cancel: 'مراجعة الألوان',
+      th_audit_action_apply: 'تطبيق هذا الثيم',
+      th_audit_action_publish: 'النشر',
       th_picker_apply: 'تطبيق اللون',
       th_picker_cancel: 'إلغاء',
       th_picker_new: 'اللون الجديد',
@@ -1977,6 +1989,9 @@
     document.documentElement.lang = l;
     document.documentElement.dir = (l === 'ar') ? 'rtl' : 'ltr';
     document.documentElement.classList.toggle('lang-ar', l === 'ar');
+    /* Run 19: bb:lang must fire AFTER html[lang] is updated — brand.js
+       picks the Arabic business name based on the live document language. */
+    try { window.dispatchEvent(new CustomEvent('bb:lang')); } catch (e) { /* ignore */ }
     apply();
     document.dispatchEvent(new CustomEvent('lang:change', { detail: { lang: l } }));
   }
