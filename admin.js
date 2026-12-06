@@ -1429,19 +1429,6 @@
       '<span class="spacer"></span>' +
       '<button type="button" class="btn btn-primary" class="b-add-new" class="b-add-new" class="b-add-new" id="p-add">' + UI.icon('plus', 15) + I.t('ad_add_product') + '</button>' +
       '</div>' +
-      /* Run 20: manual ordering panel — search, position input + Move */
-      '<div class="adm-card" style="margin-bottom:14px">' +
-      '<div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + I.t('ad_order_title') + '</h2></div>' +
-      '<p class="hint mb-2">' + I.t('ad_order_hint') + '</p>' +
-      '<input class="input search-input" id="po-search" placeholder="' + I.t('ad_order_pick') + '" style="max-width:340px">' +
-      '<div id="po-results" style="margin-top:10px"></div>' +
-      '<div class="flex-between" style="gap:10px;flex-wrap:wrap;margin-top:10px" id="po-move-row" hidden>' +
-      '<span class="hint" id="po-sel-label"></span>' +
-      '<span class="flex" style="gap:8px">' +
-      '<input class="input is-ltr" type="number" min="1" id="po-target" style="max-width:110px" placeholder="' + I.t('ad_order_position') + '">' +
-      '<button type="button" class="btn btn-primary btn-sm" id="po-move">' + I.t('ad_order_move') + '</button>' +
-      '</span></div>' +
-      '</div>' +
       '<div id="p-table"></div>';
 
     q('#p-search').value = prodUi.search;
@@ -1450,56 +1437,6 @@
     q('#p-status').addEventListener('change', function () { prodUi.status = this.value; prodUi.shown = 25; draw(); });
     q('#p-cat').addEventListener('change', function () { prodUi.cat = this.value; prodUi.shown = 25; draw(); });
     q('#p-add').addEventListener('click', function () { openProductModal(null, function () { draw(); }); });
-
-    /* ---------- Run 20: manual ordering panel ---------- */
-    var poTerm = '';
-    var poSel = null; /* { id, name } */
-    q('#po-search').addEventListener('input', function () {
-      poTerm = this.value.toLowerCase();
-      drawPo();
-    });
-    q('#po-move').addEventListener('click', function () {
-      var btn = this;
-      if (!poSel) return;
-      var target = parseInt(q('#po-target').value, 10);
-      if (!target || target < 1) { UI.toast(I.t('ad_order_invalid'), 'error'); return; }
-      btn.disabled = true;
-      DB.admin.reorderProduct(poSel.id, target).then(function (res) {
-        if (res.error) throw res.error;
-        btn.disabled = false;
-        UI.toast(I.t('ad_order_moved', { n: String((res.data && res.data.to_position) || target) }), 'ok');
-        prodUi.shown = Math.max(prodUi.shown, (res.data && res.data.to_position) || target);
-        draw();
-      }).catch(function (err) {
-        btn.disabled = false;
-        UI.toast(err.message || I.t('error_generic'), 'error');
-      });
-    });
-
-    function drawPo(positionOf) {
-      var wrap = q('#po-results');
-      var all = prodUi.orderIndex ? Object.keys(prodUi.orderIndex) : [];
-      var matches = (prodUi.orderList || []).filter(function (row) {
-        return !poTerm || (row.name + ' ' + row.sku).toLowerCase().indexOf(poTerm) !== -1;
-      }).slice(0, 8);
-      wrap.innerHTML = matches.length
-        ? matches.map(function (row) {
-            return '<button type="button" class="btn btn-ghost btn-sm" data-po-id="' + esc(row.id) + '" style="margin:0 6px 6px 0">' +
-              '#' + row.pos + ' · ' + esc(row.name) + (row.sku ? ' (' + esc(row.sku) + ')' : '') + '</button>';
-          }).join('')
-        : '<span class="hint">' + I.t('ad_order_no_match') + '</span>';
-      wrap.querySelectorAll('[data-po-id]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          var row = (prodUi.orderList || []).filter(function (r) { return r.id === b.dataset.poId; })[0];
-          if (!row) return;
-          poSel = row;
-          q('#po-sel-label').textContent = I.t('ad_order_current', { n: String(row.pos), name: row.name });
-          q('#po-move-row').hidden = false;
-          q('#po-target').value = String(row.pos);
-          q('#po-target').focus();
-        });
-      });
-    }
 
     draw();
 
@@ -1511,16 +1448,18 @@
            (ACTIVE products only: manual positions are SHOP positions;
            display_order ASC NULLS LAST, newest first). */
         prodUi.orderList = products.filter(function (p) { return p.isActive !== false && p.is_active !== false; }).slice().sort(function (a, b) {
-          var da = (a.displayOrder === null || a.displayOrder === undefined) ? Infinity : a.displayOrder;
-          var dbb = (b.displayOrder === null || b.displayOrder === undefined) ? Infinity : b.displayOrder;
+          /* admin rows are RAW (snake_case) — read display_order directly
+             (Run 21 bugfix: the camelCase read was always undefined, so the
+             admin's shown positions silently fell back to newest-first) */
+          var da = (a.display_order === null || a.display_order === undefined) ? Infinity : Number(a.display_order);
+          var dbb = (b.display_order === null || b.display_order === undefined) ? Infinity : Number(b.display_order);
           if (da !== dbb) return da - dbb;
-          return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+          return new Date(b.created_at || 0) - new Date(a.created_at || 0);
         }).map(function (row, idx) {
           return { id: row.id, pos: idx + 1, name: I.lang === 'ar' ? (row.nameAr || row.nameEn || row.name_ar || '') : (row.nameEn || row.nameAr || row.name_en || ''), sku: row.sku || '' };
         });
         prodUi.orderIndex = {};
         prodUi.orderList.forEach(function (row) { prodUi.orderIndex[row.id] = row.pos; });
-        drawPo();
         var sel = q('#p-cat');
         var current = prodUi.cat;
         sel.innerHTML = '<option value="all">' + I.t('ad_all_categories') + '</option>' +
@@ -1558,8 +1497,12 @@
             return '<tr>' +
               '<td class="num-cell" style="white-space:nowrap">' +
               '<span class="t-sub" style="display:inline-block;min-width:30px">' + (myPos ? '#' + myPos : '\u2014') + '</span>' +
-              '<button type="button" class="icon-sm" data-order-up="' + esc(p.id) + '" aria-label="' + I.t('ad_order_up') + '"' + (myPos === 1 ? ' disabled' : '') + '>' + UI.icon('chevron-up', 14) + '</button>' +
-              '<button type="button" class="icon-sm" data-order-dn="' + esc(p.id) + '" aria-label="' + I.t('ad_order_down') + '"' + (myPos === (prodUi.orderList || []).length ? ' disabled' : '') + '>' + UI.icon('chevron-down', 14) + '</button>' +
+              /* Run 21: editable position per row — the saved catalog rank
+                 in the input; Save applies only this row via the atomic
+                 admin_reorder_product RPC. Inactive rows have no shop
+                 position (input disabled, dash in the badge column). */
+              '<input class="input is-ltr pos-input" type="number" min="1" max="' + (prodUi.orderList || []).length + '" value="' + (myPos || '') + '"' + (!myPos ? ' disabled' : '') + ' data-pos-input="' + esc(p.id) + '" aria-label="' + I.t('ad_order_position') + '" style="width:62px;padding:4px 6px;margin:0 4px 0 0">' +
+              '<button type="button" class="icon-sm" data-pos-save="' + esc(p.id) + '" aria-label="' + I.t('ad_order_move') + '" disabled>' + UI.icon('check', 14) + '</button>' +
               '</td>' +
               '<td><div class="adm-cell-flex">' + thumbHtml(p) +
               '<div><div class="t-name">' + esc(prodName(p)) + '</div><div class="t-sub">' + esc(I.lang === 'ar' ? p.name_en : p.name_ar) + '</div></div></div></td>' +
@@ -1581,39 +1524,65 @@
 
         var more = q('#p-more');
         if (more) more.addEventListener('click', function () { prodUi.shown += 25; draw(); });
-        /* Run 20: per-row move up/down (one position at a time) */
-        function orderStep(id, dir) {
-          var myPos = prodUi.orderIndex ? prodUi.orderIndex[id] : null;
-          if (!myPos) return;
-          var target = myPos + dir;
-          if (target < 1 || target > (prodUi.orderList || []).length) return;
-          DB.admin.reorderProduct(id, target).then(function (res) {
-            if (res.error) throw res.error;
-            draw();
-          }).catch(function (err) { UI.toast(err.message || I.t('error_generic'), 'error'); });
+        /* Run 21: row-level position editing — the ONLY manual ordering UI
+           (the Run 20 ordering panel and its arrows are removed). Positions
+           are catalog-wide ACTIVE ranks from orderIndex, so search, filters
+           and pagination can never cross-wire a save: the input carries the
+           product id itself and the RPC is keyed by that id. */
+        function posCellOf(id) {
+          return {
+            input: q('[data-pos-input="' + id + '"]'),
+            btn: q('[data-pos-save="' + id + '"]')
+          };
         }
-        qa('[data-order-up]').forEach(function (b) {
-          b.addEventListener('click', function () { orderStep(b.dataset.orderUp, -1); });
-        });
-        qa('[data-order-dn]').forEach(function (b) {
-          b.addEventListener('click', function () { orderStep(b.dataset.orderDn, 1); });
-        });
-        /* Run 20: per-row move up/down (one position at a time) */
-        function orderStep(id, dir) {
-          var myPos = prodUi.orderIndex[id];
-          if (!myPos) return;
-          var target = myPos + dir;
-          if (target < 1 || target > prodUi.orderList.length) return;
-          DB.admin.reorderProduct(id, target).then(function (res) {
-            if (res.error) throw res.error;
-            draw();
-          }).catch(function (err) { UI.toast(err.message || I.t('error_generic'), 'error'); });
+        function syncDirty(id) {
+          var cell = posCellOf(id);
+          if (!cell.input || !cell.btn) return;
+          var saved = prodUi.orderIndex ? prodUi.orderIndex[id] : null;
+          var v = String(cell.input.value).trim();
+          /* the Save control stays disabled until the value really differs
+             from the saved position — no accidental saves of untouched rows */
+          cell.btn.disabled = !v || !saved || Number(v) === saved;
         }
-        qa('[data-order-up]').forEach(function (b) {
-          b.addEventListener('click', function () { orderStep(b.dataset.orderUp, -1); });
+        qa('[data-pos-input]').forEach(function (input) {
+          input.addEventListener('input', function () { syncDirty(input.dataset.posInput); });
+          input.addEventListener('keydown', function (e) {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              var cell = posCellOf(input.dataset.posInput);
+              if (cell.btn && !cell.btn.disabled) cell.btn.click();
+            }
+          });
         });
-        qa('[data-order-dn]').forEach(function (b) {
-          b.addEventListener('click', function () { orderStep(b.dataset.orderDn, 1); });
+        qa('[data-pos-save]').forEach(function (btn) {
+          btn.addEventListener('click', function () {
+            var id = btn.dataset.posSave;
+            var cell = posCellOf(id);
+            if (!cell.input || btn.disabled) return;
+            var saved = (prodUi.orderIndex && prodUi.orderIndex[id]) || 0;
+            var raw = String(cell.input.value).trim();
+            var target = parseInt(raw, 10);
+            /* validate BEFORE touching Supabase: whole numbers >= 1 only */
+            if (!raw || !target || target < 1 || String(target) !== raw) {
+              UI.toast(I.t('ad_order_invalid'), 'error');
+              cell.input.value = saved || '';
+              syncDirty(id);
+              return;
+            }
+            btn.disabled = true; /* no double submits while in flight */
+            DB.admin.reorderProduct(id, target).then(function (res) {
+              if (res.error) throw res.error;
+              /* success only after Supabase confirms */
+              UI.toast(I.t('ad_order_moved', { n: String((res.data && res.data.to_position) || target) }), 'ok');
+              prodUi.shown = Math.max(prodUi.shown, (res.data && res.data.to_position) || target);
+              draw(); /* refresh displayed positions and row order */
+            }).catch(function (err) {
+              /* failure: retain the previous saved position, show the error */
+              cell.input.value = saved || '';
+              syncDirty(id);
+              UI.toast(err.message || I.t('error_generic'), 'error');
+            });
+          });
         });
         qa('[data-edit]').forEach(function (b) {
           b.addEventListener('click', function () {

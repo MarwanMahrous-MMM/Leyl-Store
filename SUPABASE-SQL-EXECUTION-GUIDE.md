@@ -1,4 +1,4 @@
-# Supabase SQL Execution Guide — Run 20
+# Supabase SQL Execution Guide — Run 21
 
 > **TL;DR: Run 18 requires ONE corrective SQL execution —
 > `NO PUBLISH Migration - Corrective Settings Columns.sql`** — it adds the
@@ -11,7 +11,18 @@
 
 ---
 
-## 0. Run 20 — NEW SQL requiring your manual execution (2 files)
+## 0. Run 21 — NO new SQL
+
+Run 21 is an admin-interface correction only: the Product ordering panel was
+replaced by an editable position field + Save control inside every product
+row. It reuses the SAME `products.display_order` column and the SAME
+`admin_reorder_product(p_product_id, p_target)` RPC — **no migration is
+required**. If you have already executed Run 20's two files, nothing further
+is needed. (If not, execute them — they are listed below.)
+
+---
+
+## 0-bis. Run 20 — NEW SQL requiring your manual execution (2 files)
 
 **Files (both idempotent, in this order):**
 
