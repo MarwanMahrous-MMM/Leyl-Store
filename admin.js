@@ -22,8 +22,9 @@
     /* Run 16: theme draft/preview state (sparse override map) */
     themeDraft: null,
     themeActive: null,
-    themeGroup: 'nav',
-    themeQuery: ''
+    themeGroup: 'presets', /* Run 17: open Appearance on the Color Themes tab */
+    themeQuery: '',
+    customPresets: []
   };
 
   /* Shared caches (refetched after mutations) */
@@ -516,7 +517,7 @@
   var THEME_STATES = (window.BB_THEME && window.BB_THEME.SCHEMA.states) || [];
   var THEME_STATE_LABELS = (window.BB_THEME && window.BB_THEME.SCHEMA.state_labels) || {};
   var THEME_RESOLVED = (window.BB_THEME && window.BB_THEME.SCHEMA.resolved_buttons) || {};
-  var THEME_BTN_GROUP_ORDER = ['nav', 'buttons', 'typo', 'surfaces', 'footer', 'home', 'shop', 'forms', 'wheel', 'admin', 'mobile'];
+  var THEME_BTN_GROUP_ORDER = ['presets', 'nav', 'buttons', 'typo', 'surfaces', 'footer', 'home', 'shop', 'forms', 'wheel', 'admin', 'mobile'];
 
   function themeNormalizeHex(v) {
     v = String(v || '').trim();
@@ -555,6 +556,9 @@
       host.innerHTML = '<div class="adm-card"><p class="hint">theme.js missing — appearance customization unavailable.</p></div>';
       return;
     }
+    /* Run 17: seed both from the published configuration (window.BB_THEME_ACTIVE
+       is set by theme.js boot) so labels/dirty-checks reflect reality on open. */
+    if (state.themeActive === null) state.themeActive = Object.assign({}, (window.BB_THEME_ACTIVE || {}));
     if (state.themeDraft === null) state.themeDraft = Object.assign({}, state.themeActive || {});
     if (!state.themeGroup) state.themeGroup = 'nav';
 
@@ -562,7 +566,8 @@
        label falls back to the dictionary when the group is not in GROUPS. */
     var tabs = THEME_BTN_GROUP_ORDER.map(function (k) {
       var g = THEME_GROUPS.filter(function (x) { return x.key === k; })[0];
-      var lbl = g ? (I.lang === 'ar' ? (g.label_ar || g.label) : g.label) : I.t('ad_theme_buttons_title');
+      var lbl = g ? (I.lang === 'ar' ? (g.label_ar || g.label) : g.label)
+        : (k === 'presets' ? I.t('th_presets_tab') : I.t('ad_theme_buttons_title'));
       return '<button type="button" class="chip th-tab' + (state.themeGroup === k ? ' active' : '') + '" data-th-group="' + k + '">' +
         UI.esc(lbl) + '</button>';
     }).join('');
@@ -597,11 +602,7 @@
       '</div>' +
       '<div class="th-frame-wrap" data-view="desktop"><iframe id="th-frame" title="' + I.t('ad_theme_preview') + '" src="index.html?bb_preview=1"></iframe></div>' +
       '</div></div>' +
-      '<div class="adm-card" id="th-presets"><h2>' + I.t('ad_theme_presets_title') + '</h2>' +
-      '<p class="hint mb-2">' + I.t('ad_theme_presets_hint') + '</p>' +
-      '<div class="th-preset-save"><input class="input" id="th-preset-name" style="max-width:260px" placeholder="' + I.t('ad_theme_preset_name') + '">' +
-      '<button type="button" class="btn btn-primary btn-sm b-save" id="th-preset-save">' + I.t('ad_theme_preset_save') + '</button></div>' +
-      '<div id="th-preset-list" class="mt-2"></div></div>';
+      '<div id="th-presets-legacy" hidden></div>';
 
     q('#th-search').addEventListener('input', function () {
       state.themeQuery = this.value;
@@ -636,18 +637,12 @@
       });
     });
     q('#th-save-preset').addEventListener('click', function () {
-      /* reuse the presets card input; scroll to it */
+      /* switch to the Color Themes tab and focus the save form */
+      state.themeGroup = 'presets';
+      qa('[data-th-group]').forEach(function (x) { x.classList.toggle('active', x.dataset.thGroup === 'presets'); });
+      drawControls();
       var inp = q('#th-preset-name');
       if (inp) { inp.focus(); inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
-    });
-    q('#th-preset-save').addEventListener('click', function () {
-      var name = (q('#th-preset-name').value || '').trim();
-      if (!name) { UI.toast(I.t('ad_theme_preset_needs_name'), 'error'); return; }
-      DB.saveThemePreset(name, Object.assign({}, state.themeDraft)).then(function () {
-        q('#th-preset-name').value = '';
-        UI.toast(I.t('ad_theme_preset_saved'), 'info');
-        loadPresets();
-      }).catch(function (e) { UI.toast(I.t('ad_theme_preset_fail') + ' ' + (e.message || ''), 'error'); });
     });
     qa('[data-th-view]').forEach(function (b) {
       b.addEventListener('click', function () {
@@ -662,7 +657,7 @@
     q('#th-frame').addEventListener('load', pushDraftToFrame);
     pushDraftToFrame();
     drawControls();
-    loadPresets();
+    loadCustomPresets();
     updateContrastSummary();
     if (themeDraftDirty()) warnUnsavedOnce();
   }
@@ -679,6 +674,7 @@
     var query = (state.themeQuery || '').toLowerCase();
     var g = state.themeGroup;
     var out = '';
+    if (g === 'presets') { renderPresetsTab(); return; }
     if (g === 'buttons') {
       var cards = THEME_BUTTONS.filter(function (b) {
         if (!query) return true;
@@ -718,6 +714,189 @@
     }
     wireControls();
     updateContrastSummary();
+  }
+
+  /* ============================================================
+     Color Themes / Presets (Run 17)
+     Built-in presets live in theme.js (immutable code — they cannot be
+     modified or deleted). Custom presets live in theme_presets (DB).
+     Applying a preset replaces the WHOLE draft with that preset's
+     complete 1,123-token configuration — never a merge with the
+     previously active preset, so no colors leak across presets.
+  ============================================================ */
+  var BUILTIN_PRESETS = (window.BB_THEME && window.BB_THEME.BUILTIN_PRESETS) || [];
+
+  function stripPresetMeta(cfg) {
+    var out = {};
+    Object.keys(cfg || {}).forEach(function (k) { if (k.charAt(0) !== '_') out[k] = cfg[k]; });
+    return out;
+  }
+  function themeConfigsMatch(a, b) {
+    var ka = Object.keys(stripPresetMeta(a || {})).sort();
+    var kb = Object.keys(stripPresetMeta(b || {})).sort();
+    if (ka.join('|') !== kb.join('|')) return false;
+    return ka.every(function (k) { return String(stripPresetMeta(a)[k]).toLowerCase() === String(stripPresetMeta(b)[k]).toLowerCase(); });
+  }
+  function themeActiveLabel() {
+    /* Run 17: the label describes the CURRENT configuration (the draft —
+       which mirrors the published config until edited). Editing one color
+       after applying a preset immediately re-labels it "Custom (based on X)". */
+    var pub = state.themeDraft || state.themeActive || {};
+    if (!Object.keys(stripPresetMeta(pub)).length) return I.t('th_active_default');
+    var pk = window.BB_THEME.presetKeyOf(pub);
+    if (!pk) return I.t('th_custom_label');
+    var p = null;
+    if (pk.indexOf('builtin:') === 0) {
+      var key = pk.slice(8);
+      p = BUILTIN_PRESETS.filter(function (x) { return x.key === key; })[0] || null;
+    } else if (pk.indexOf('custom:') === 0) {
+      var id = pk.slice(7);
+      p = (state.customPresets || []).filter(function (x) { return x.id === id; })[0] || null;
+    }
+    var pname = p ? (I.lang === 'ar' ? p.name_ar : p.name) : pk;
+    if (p && themeConfigsMatch(pub, p.config)) return pname;
+    return I.t('th_custom_based', { n: pname });
+  }
+
+  function presetCard(p, isCustom, activeKey) {
+    var sw = (p.preview || []).map(function (col) {
+      return '<span class="th-preset-sw" style="background:' + UI.esc(col) + '"></span>';
+    }).join('');
+    var active = activeKey === (isCustom ? 'custom:' + p.id : 'builtin:' + p.key);
+    var actions = '<button type="button" class="btn btn-ghost btn-sm" data-preset-preview="' + (isCustom ? 'custom:' + p.id : 'builtin:' + p.key) + '">' + I.t('th_preset_preview') + '</button>' +
+      '<button type="button" class="btn btn-primary btn-sm" data-preset-apply="' + (isCustom ? 'custom:' + p.id : 'builtin:' + p.key) + '">' + I.t('th_preset_apply') + '</button>';
+    if (isCustom) {
+      actions += '<button type="button" class="btn btn-ghost btn-sm" data-preset-overwrite="' + p.id + '">' + I.t('th_preset_overwrite') + '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-preset-del="' + p.id + '">' + I.t('ad_delete') + '</button>';
+    }
+    return '<div class="th-preset-card' + (active ? ' active' : '') + '" data-preset-card="' + (isCustom ? 'custom:' + p.id : 'builtin:' + p.key) + '">' +
+      '<div class="th-preset-sw-row">' + sw + '</div>' +
+      '<div class="flex-between" style="gap:8px">' +
+      '<h3 class="th-preset-name">' + UI.esc(I.lang === 'ar' ? p.name_ar : p.name) + '</h3>' +
+      (active ? '<span class="pill pill-ok">' + I.t('th_preset_active') + '</span>' : '') +
+      (isCustom ? '' : '<span class="pill">' + I.t('th_builtin_tag') + '</span>') +
+      '</div>' +
+      '<p class="hint">' + UI.esc(I.lang === 'ar' ? p.desc_ar : p.desc) + '</p>' +
+      '<div class="th-preset-actions">' + actions + '</div>' +
+      '</div>';
+  }
+
+  function renderPresetsTab() {
+    var host = q('#th-controls');
+    if (!host) return;
+    var activeKey = window.BB_THEME.presetKeyOf(state.themeDraft || '') ||
+      (Object.keys(stripPresetMeta(state.themeDraft || {})).length ? '' : 'builtin:default-blush');
+    var customs = state.customPresets || [];
+    host.innerHTML =
+      '<div class="adm-card"><h2>' + I.t('th_presets_title') + '</h2>' +
+      '<p class="hint mb-2">' + I.t('th_presets_hint') + '</p>' +
+      '<p class="mb-2"><span class="overline">' + I.t('th_active_config') + ':</span> ' +
+      '<strong id="th-active-label">' + UI.esc(themeActiveLabel()) + '</strong></p>' +
+      '<div class="th-preset-grid">' +
+      BUILTIN_PRESETS.map(function (p) { return presetCard(p, false, activeKey); }).join('') +
+      '</div>' +
+      '<h2 class="mt-2">' + I.t('th_custom_presets_title') + '</h2>' +
+      '<p class="hint mb-2">' + I.t('th_custom_presets_hint') + '</p>' +
+      '<div class="th-preset-grid">' +
+      (customs.length ? customs.map(function (p) { return presetCard(p, true, activeKey); }).join('') : '') +
+      '</div>' +
+      (!customs.length ? '<p class="hint">' + I.t('th_no_custom') + '</p>' : '') +
+      '<div class="th-preset-saveform mt-2">' +
+      '<input class="input" id="th-preset-name" style="max-width:260px" placeholder="' + I.t('th_preset_name') + '">' +
+      '<input class="input" id="th-preset-desc" style="max-width:340px" placeholder="' + I.t('th_preset_desc') + '">' +
+      '<button type="button" class="btn btn-primary btn-sm b-save" id="th-preset-save">' + I.t('th_preset_save_btn') + '</button>' +
+      '</div></div>';
+    wirePresets();
+  }
+
+  function wirePresets() {
+    qa('[data-preset-preview]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (themeDraftDirty() && !window.confirm(I.t('th_preset_apply_confirm'))) return;
+        var p = findPresetByKey(b.dataset.presetPreview);
+        if (!p) return;
+        state.themeDraft = Object.assign({ __preset: b.dataset.presetPreview }, stripPresetMeta(p.config));
+        window.BB_THEME.apply(state.themeDraft);
+        pushDraftToFrame();
+        drawControls();
+        syncToolbarState();
+        UI.toast(I.t('th_preset_preview_note'), 'info');
+      });
+    });
+    qa('[data-preset-apply]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (themeDraftDirty() && !window.confirm(I.t('th_preset_apply_confirm'))) return;
+        var p = findPresetByKey(b.dataset.presetApply);
+        if (!p) return;
+        state.themeDraft = Object.assign({ __preset: b.dataset.presetApply }, stripPresetMeta(p.config));
+        window.BB_THEME.apply(state.themeDraft);
+        pushDraftToFrame();
+        publishTheme();
+      });
+    });
+    qa('[data-preset-overwrite]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.dataset.presetOverwrite;
+        var p = (state.customPresets || []).filter(function (x) { return x.id === id; })[0];
+        if (!p) return;
+        DB.updateThemePreset(id, p.description || '', stripPresetMeta(state.themeDraft || {})).then(function () {
+          UI.toast(I.t('th_preset_overwritten'), 'ok');
+          loadCustomPresets();
+        }).catch(function (e) { UI.toast(I.t('ad_theme_preset_fail') + ' ' + (e.message || ''), 'error'); });
+      });
+    });
+    qa('[data-preset-del]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.dataset.presetDel;
+        var p = (state.customPresets || []).filter(function (x) { return x.id === id; })[0];
+        UI.confirm({
+          title: I.t('ad_theme_preset_del_title'), text: I.t('ad_theme_preset_del_msg', { n: p ? p.name : '' }),
+          okLabel: I.t('ad_delete'), danger: true
+        }).then(function (ok) {
+          if (!ok) return;
+          DB.deleteThemePreset(id).then(function () { UI.toast(I.t('ad_deleted'), 'ok'); loadCustomPresets(); })
+            .catch(function (e) { UI.toast(I.t('ad_theme_preset_fail') + ' ' + (e.message || ''), 'error'); });
+        });
+      });
+    });
+    var saveBtn = q('#th-preset-save');
+    if (saveBtn) saveBtn.addEventListener('click', function () {
+      var name = (q('#th-preset-name').value || '').trim();
+      var desc = (q('#th-preset-desc').value || '').trim();
+      if (!name || name.length > 80) { UI.toast(I.t('th_preset_name_required'), 'error'); return; }
+      DB.saveThemePreset(name, desc, stripPresetMeta(state.themeDraft || {})).then(function () {
+        q('#th-preset-name').value = '';
+        q('#th-preset-desc').value = '';
+        UI.toast(I.t('th_preset_saved'), 'ok');
+        loadCustomPresets();
+      }).catch(function (e) { UI.toast(I.t('ad_theme_preset_fail') + ' ' + (e.message || ''), 'error'); });
+    });
+  }
+
+  function findPresetByKey(k) {
+    if (k.indexOf('builtin:') === 0) {
+      return BUILTIN_PRESETS.filter(function (x) { return x.key === k.slice(8); })[0] || null;
+    }
+    return (state.customPresets || []).filter(function (x) { return x.id === k.slice(7); })[0] || null;
+  }
+
+  function loadCustomPresets() {
+    DB.getThemePresets().then(function (list) {
+      state.customPresets = (list || []).map(function (x) {
+        return { id: x.id, name: x.name, name_ar: x.name, desc: x.description || '', desc_ar: x.description || '', config: x.config || {}, preview: previewOf(x.config || {}) };
+      });
+      if (state.themeGroup === 'presets') renderPresetsTab();
+    }).catch(function () { state.customPresets = []; });
+  }
+  function previewOf(cfg) {
+    /* small palette strip from the preset's own real colors */
+    var picks = ['page-bg', 'btn-loadmore-bg', 'btn-primary-bg', 'wheel-palette-4', 'body-text', 'surface-color'];
+    var out = [];
+    picks.forEach(function (t) {
+      var v = cfg[t] || window.BB_THEME.resolveValue(cfg, t);
+      if (v) out.push(v);
+    });
+    return out.slice(0, 6);
   }
 
   function thControl(token, label, value, isBtn, it) {
@@ -863,6 +1042,7 @@
       btn.disabled = false;
       syncToolbarState();
       drawControls();
+      loadCustomPresets();
       UI.toast(I.t('ad_theme_published'), 'info');
     }).catch(function (e) {
       btn.disabled = false;
@@ -870,51 +1050,11 @@
     });
   }
 
-  function loadPresets() {
-    DB.getThemePresets().then(function (list) {
-      var host = q('#th-preset-list');
-      if (!host) return;
-      if (!list.length) { host.innerHTML = '<p class="hint">' + I.t('ad_theme_no_presets') + '</p>'; return; }
-      host.innerHTML = list.map(function (p) {
-        return '<div class="th-preset"><span class="th-preset-name">' + UI.esc(p.name) + '</span>' +
-          '<span class="hint">' + UI.esc(Object.keys(p.config || {}).length + ' ' + I.t('ad_theme_preset_tokens')) + '</span>' +
-          '<span class="th-preset-actions">' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-preset-apply="' + p.id + '">' + I.t('ad_theme_preset_apply') + '</button>' +
-          '<button type="button" class="btn btn-ghost btn-sm" data-preset-del="' + p.id + '">' + I.t('ad_delete') + '</button>' +
-          '</span></div>';
-      }).join('');
-      qa('[data-preset-apply]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          var p = list.filter(function (x) { return x.id === b.dataset.presetApply; })[0];
-          if (!p) return;
-          state.themeDraft = Object.assign({}, p.config || {});
-          window.BB_THEME.apply(state.themeDraft);
-          pushDraftToFrame();
-          drawControls();
-          syncToolbarState();
-          UI.toast(I.t('ad_theme_preset_applied'), 'info');
-        });
-      });
-      qa('[data-preset-del]').forEach(function (b) {
-        b.addEventListener('click', function () {
-          var p = list.filter(function (x) { return x.id === b.dataset.presetDel; })[0];
-          UI.confirm({
-            title: I.t('ad_theme_preset_del_title'), text: I.t('ad_theme_preset_del_msg', { n: p ? p.name : '' }),
-            okLabel: I.t('ad_delete'), danger: true
-          }).then(function (ok) {
-            if (!ok) return;
-            DB.deleteThemePreset(b.dataset.presetDel).then(loadPresets)
-              .catch(function (e) { UI.toast(I.t('ad_theme_preset_fail') + ' ' + (e.message || ''), 'error'); });
-          });
-        });
-      });
-    }).catch(function () {
-      var host = q('#th-preset-list');
-      if (host) host.innerHTML = '<p class="hint">' + I.t('ad_theme_no_presets') + '</p>';
-    });
-  }
+  /* legacy loadPresets removed in Run 17 — the Color Themes tab renders
+     custom presets via loadCustomPresets() (with descriptions + cards). */
 
   var themeUnsavedWarned = false;
+  var settingsUnsavedGuard = false; /* Run 17: one-time settings dirty guard */
   function warnUnsavedOnce() {
     if (themeUnsavedWarned) return;
     themeUnsavedWarned = true;
@@ -2831,6 +2971,7 @@
       var data = res[0], catRows = res[1] || [];
       var s = data.settings, hp = data.homepage, banners = data.banners;
       var f = function (id) { return 'st-' + id; };
+      var oldLogoUrlFromRender = function (s2) { return (s2 && s2.logo_url) || ''; };
 
       /* Homepage category-card images (Makeup / Perfumes): stored in
          categories.image_url — the same field the homepage cards read —
@@ -2859,6 +3000,11 @@
       }
 
       host.innerHTML =
+        '<div class="st-save-bar"><div class="st-save-left">' +
+        '<span class="pill pill-ok" id="st-dirty-pill">' + I.t('ad_set_all_saved') + '</span>' +
+        '<span class="hint" id="st-err-note"></span></div>' +
+        '<button type="button" class="btn btn-primary b-save" id="st-save">' + I.t('ad_set_save_changes') + '</button>' +
+        '</div>' +
         '<div class="adm-card"><h2>' + I.t('ad_set_brand') + '</h2>' +
         '<div class="adm-form-grid g2">' +
         field(f('brand-en'), I.t('ad_set_brand_en'), s.brand_name_en) +
@@ -2871,7 +3017,9 @@
         '<div class="field mt-2"><label>' + I.t('ad_set_logo') + '</label>' +
         '<input type="file" class="input" id="st-logo" accept="image/jpeg,image/png,image/webp,image/avif">' +
         '<p class="hint">' + I.t('ad_set_logo_hint') + '</p>' +
-        (s.logo_url ? '<div class="mt-1"><img src="' + esc(s.logo_url) + '" alt="" style="max-height:52px;border:1px solid var(--line);border-radius:2px"></div>' : '') +
+        (s.logo_url ? '<div class="mt-1"><img src="' + esc(s.logo_url) + '" alt="" style="max-height:52px;border:1px solid var(--line);border-radius:2px"></div>' +
+        '<button type="button" class="btn btn-ghost btn-sm mt-1" id="st-logo-remove">' + I.t('ad_set_logo_remove') + '</button>' +
+        '<p class="hint" id="st-logo-remove-note"></p>' : '') +
         '</div></div>' +
 
         '<div class="adm-card"><h2>' + I.t('ad_set_contact') + '</h2>' +
@@ -2935,7 +3083,7 @@
         '</div></div>' +
 
         '<div class="adm-card"><div class="flex-between mb-2"><h2 style="margin:0">' + I.t('ad_set_banners') + '</h2>' +
-        '<button type="button" class="btn btn-primary btn-sm" class="b-add-new" class="b-add-new" class="b-add-new" id="add-banner">' + UI.icon('plus', 14) + I.t('ad_set_add_banner') + '</button></div>' +
+        '<button type="button" class="btn btn-primary btn-sm b-add-new" id="add-banner">' + UI.icon('plus', 14) + I.t('ad_set_add_banner') + '</button></div>' +
         '<p class="hint mb-2">' + I.t('ad_set_banner_hint') + '</p>' +
         '<div class="adm-table-wrap"><table class="adm-table"><thead><tr>' +
         '<th>' + I.t('ad_banner_image') + '</th><th>' + I.t('ad_th_name') + '</th><th>' + I.t('ad_th_status') + '</th><th></th>' +
@@ -2951,9 +3099,7 @@
             '</div></td></tr>';
         }).join('') : '<tr><td class="adm-empty-row" colspan="4">' + I.t('ad_none') + '</td></tr>') +
         '</tbody></table></div>' +
-        '<div class="adm-modal-footer" style="justify-content:flex-start">' +
-        '<button type="button" class="btn btn-primary b-save" id="st-save">' + I.t('ad_save') + '</button>' +
-        '</div></div>' +
+        '</div>' +
 
         /* Storage audit (storage-cleanup run): REPORT-ONLY trigger for
            the server-side cleanup Edge Function. The browser sends only
@@ -3025,60 +3171,121 @@
       q('#st-save').addEventListener('click', function () {
         if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
         var btn = this;
+        var errNote = q('#st-err-note');
         btn.disabled = true;
+        btn.textContent = I.t('ad_set_saving');
+        if (errNote) errNote.textContent = '';
         var logoFile = q('#st-logo').files[0];
+        var removeLogo = !!q('#st-logo-remove') && q('#st-logo-remove').classList.contains('on');
 
-        var updSettings = function (extra) {
-          return sb.from('site_settings').update(Object.assign({
-            brand_name_en: val(f('brand-en')),
-            brand_name_ar: val(f('brand-ar')),
-            tagline_en: val(f('tag-en')),
-            tagline_ar: val(f('tag-ar')),
-            contact_email: val(f('email')),
-            contact_phone: val(f('phone')),
-            whatsapp_number: val(f('wa')).replace(/[^0-9]/g, ''),
-            whatsapp_message_en: val(f('wa-msg-en')),
-            whatsapp_message_ar: val(f('wa-msg-ar')),
-            instagram_url: val(f('ig')),
-            working_hours: val(f('hours')),
-            show_subcategories: swVal('sw-subs'),
-            show_flash_sales: swVal('sw-flash'),
-            show_featured: swVal('sw-feat'),
-            show_bestsellers: swVal('sw-best'),
-            show_shade_prices: swVal('sw-shade-prices'),
-            payment_simulation: swVal('sw-sim'),
-            shipping_fee: parseFloat(val(f('shipping'))) || 0,
-            promo_ribbon_enabled: swVal('sw-ribbon'),
-            promo_ribbon_text_en: val(f('ribbon-en')),
-            promo_ribbon_text_ar: val(f('ribbon-ar')),
-            promo_ribbon_color: val(f('ribbon-color'))
-          }, extra || {})).eq('id', 1);
-        };
-        var updHomepage = sb.from('homepage_settings').update({
+        /* The exact values we intend to persist — collected ONCE, then
+           verified against a fresh database read after the update. */
+        var submitted = {
+          brand_name_en: val(f('brand-en')),
+          brand_name_ar: val(f('brand-ar')),
+          tagline_en: val(f('tag-en')),
+          tagline_ar: val(f('tag-ar')),
+          contact_email: val(f('email')),
+          contact_phone: val(f('phone')),
+          whatsapp_number: val(f('wa')).replace(/[^0-9]/g, ''),
+          whatsapp_message_en: val(f('wa-msg-en')),
+          whatsapp_message_ar: val(f('wa-msg-ar')),
+          instagram_url: val(f('ig')),
+          working_hours: val(f('hours')),
+          show_subcategories: swVal('sw-subs'),
+          show_flash_sales: swVal('sw-flash'),
+          show_featured: swVal('sw-feat'),
+          show_bestsellers: swVal('sw-best'),
+          show_shade_prices: swVal('sw-shade-prices'),
+          payment_simulation: swVal('sw-sim'),
+          shipping_fee: parseFloat(val(f('shipping'))) || 0,
+          promo_ribbon_enabled: swVal('sw-ribbon'),
+          promo_ribbon_text_en: val(f('ribbon-en')),
+          promo_ribbon_text_ar: val(f('ribbon-ar')),
+          promo_ribbon_color: val(f('ribbon-color')),
           flash_title_en: val(f('flash-en')), flash_title_ar: val(f('flash-ar')),
           featured_title_en: val(f('feat-en')), featured_title_ar: val(f('feat-ar')),
           bestsellers_title_en: val(f('best-en')), bestsellers_title_ar: val(f('best-ar')),
           home_categories_sub_en: val(f('catsub-en')), home_categories_sub_ar: val(f('catsub-ar'))
-        }).eq('id', 1);
+        };
+
+        function dbErr(err, table) {
+          var msg = (err && err.message) || I.t('error_generic');
+          var hint = '';
+          if ((err && err.code === 'PGRST204') || /Could not find the/.test(msg)) {
+            hint = I.t('ad_set_err_col_hint');
+          } else if ((err && err.code === '42501') || /permission denied|row-level security/i.test(msg)) {
+            hint = I.t('ad_set_err_grant_hint');
+          }
+          return I.t(table === 'site_settings' ? 'ad_set_err_site' : 'ad_set_err_home', { msg: msg }) + (hint ? ' ' + hint : '');
+        }
+        function verify() {
+          /* Re-read both rows and confirm the DB holds exactly what we sent. */
+          return Promise.all([
+            sb.from('site_settings').select('*').eq('id', 1).single(),
+            sb.from('homepage_settings').select('*').eq('id', 1).single()
+          ]).then(function (rs) {
+            if (rs[0].error) throw dbErr(rs[0].error, 'site_settings');
+            if (rs[1].error) throw dbErr(rs[1].error, 'homepage_settings');
+            var saved = rs[0].data || {}, savedHome = rs[1].data || {};
+            var mismatch = [];
+            Object.keys(submitted).forEach(function (k) {
+              var want = submitted[k];
+              var got = (k in saved) ? saved[k] : savedHome[k];
+              if (typeof want === 'number') { if (Number(got) !== want) mismatch.push(k); return; }
+              if (String(got === null || got === undefined ? '' : got) !== String(want)) mismatch.push(k);
+            });
+            if (mismatch.length) throw new Error(I.t('ad_set_verify_fail', { fields: mismatch.slice(0, 3).join(', ') }));
+            return true;
+          });
+        }
+
+        /* site_settings payload (site_settings keys only) */
+        var SITE_KEYS = ['brand_name_en','brand_name_ar','tagline_en','tagline_ar','contact_email',
+          'contact_phone','whatsapp_number','whatsapp_message_en','whatsapp_message_ar','instagram_url',
+          'working_hours','show_subcategories','show_flash_sales','show_featured','show_bestsellers',
+          'show_shade_prices','payment_simulation','shipping_fee','promo_ribbon_enabled',
+          'promo_ribbon_text_en','promo_ribbon_text_ar','promo_ribbon_color'];
+        var HOME_KEYS = ['flash_title_en','flash_title_ar','featured_title_en','featured_title_ar',
+          'bestsellers_title_en','bestsellers_title_ar','home_categories_sub_en','home_categories_sub_ar'];
+        var sitePayload = {}, homePayload = {};
+        SITE_KEYS.forEach(function (k) { sitePayload[k] = submitted[k]; });
+        HOME_KEYS.forEach(function (k) { homePayload[k] = submitted[k]; });
 
         /* Storage-cleanup run: remember the previous logo so it can be
            removed once the new one is safely referenced, and track the
            fresh upload for rollback if the settings update fails. */
         var oldLogoUrl = (s && s.logo_url) || '';
         var uploadedLogoUrl = null;
-        var pre = logoFile
-          ? DB.admin.uploadImage('brand', 'logo', logoFile).then(function (url) {
+        var logoExtra = {};
+        if (logoFile) {
+          logoExtra = DB.admin.uploadImage('brand', 'logo', logoFile).then(function (url) {
             uploadedLogoUrl = url;
             return { logo_url: url };
-          })
-          : Promise.resolve(null);
+          });
+        } else if (removeLogo && oldLogoUrl) {
+          logoExtra = Promise.resolve({ logo_url: null });
+        } else {
+          logoExtra = Promise.resolve(null);
+        }
 
-        pre.then(function (extra) {
-          return Promise.all([updSettings(extra), updHomepage]);
-        }).then(function (results) {
-          if (results[0].error) throw results[0].error;
-          if (results[1].error) throw results[1].error;
+        Promise.resolve(logoExtra).then(function (extra) {
+          var siteQ = sb.from('site_settings').update(Object.assign(sitePayload, extra || {})).eq('id', 1);
+          var homeQ = sb.from('homepage_settings').update(homePayload).eq('id', 1);
+          return Promise.all([siteQ, homeQ]).then(function (results) {
+            /* BOTH tables must confirm; report the failing one precisely. */
+            if (results[0].error) throw dbErr(results[0].error, 'site_settings');
+            if (results[1].error) throw dbErr(results[1].error, 'homepage_settings');
+            /* Partial-failure guard: PostgREST can report per-row errors
+               only through the error fields above — anything else means
+               both updates were accepted. Verify the persisted values. */
+            return verify();
+          });
+        }).then(function () {
           if (uploadedLogoUrl && oldLogoUrl && oldLogoUrl !== uploadedLogoUrl) {
+            DB.admin.removeIfUnreferenced(oldLogoUrl);
+          }
+          if (removeLogo && oldLogoUrl && !logoFile) {
             DB.admin.removeIfUnreferenced(oldLogoUrl);
           }
           cache.settings = null; cache.homepage = null;
@@ -3086,14 +3293,94 @@
              storefront render on this session reads the saved switch
              immediately (customers get it on their next page load). */
           if (typeof DB !== 'undefined' && DB.getSettings) DB.getSettings({ fresh: true }).catch(function () {});
-          UI.toast(I.t('ad_set_saved'), 'ok');
+          UI.toast(I.t('ad_set_saved_verified'), 'ok');
+          settingsDirty = { skip: true };
           renderSettings(host);
         }).catch(function (err) {
           if (uploadedLogoUrl) DB.admin.rollbackUploads([uploadedLogoUrl]);
           btn.disabled = false;
+          btn.textContent = I.t('ad_set_save_changes');
+          if (errNote) errNote.textContent = err.message || I.t('error_generic');
           UI.toast(err.message || I.t('error_generic'), 'error');
+          console.error('[settings save]', err);
         });
       });
+
+      var logoRemoveBtn = q('#st-logo-remove');
+      if (logoRemoveBtn) logoRemoveBtn.addEventListener('click', function () {
+        var b = logoRemoveBtn, note = q('#st-logo-remove-note');
+        UI.confirm({ title: I.t('ad_set_logo_remove_title'), text: I.t('ad_set_logo_remove_msg'), okLabel: I.t('ad_set_logo_remove'), danger: true })
+          .then(function (ok) {
+            if (!ok) return;
+            b.textContent = I.t('ad_set_logo_remove_on');
+            sb.from('site_settings').update({ logo_url: null }).eq('id', 1).then(function (r) {
+              if (r.error) { note.textContent = r.error.message || I.t('error_generic'); b.textContent = I.t('ad_set_logo_remove'); return; }
+              DB.admin.removeIfUnreferenced(oldLogoUrlFromRender(s));
+              settingsDirty = { skip: true };
+              renderSettings(host);
+            });
+          });
+      });
+
+      /* ---- unsaved-changes tracking (Run 17) ---- */
+      var settingsDirty = { skip: false };
+      function settingsSnapshot() {
+        var snap = {};
+        ['brand-en','brand-ar','tag-en','tag-ar','email','phone','wa','ig','wa-msg-en','wa-msg-ar',
+         'hours','shipping','ribbon-en','ribbon-ar','flash-en','flash-ar','feat-en','feat-ar',
+         'best-en','best-ar','catsub-en','catsub-ar'].forEach(function (id) {
+          snap[id] = val(f(id));
+        });
+        ['sw-subs','sw-flash','sw-feat','sw-best','sw-shade-prices','sw-sim','sw-ribbon'].forEach(function (id) {
+          snap[id] = swVal(id);
+        });
+        var rc = q('#st-ribbon-color');
+        snap['ribbon-color'] = rc ? rc.value : '';
+        snap['logo-file'] = (q('#st-logo') && q('#st-logo').files.length) ? '1' : '0';
+        return JSON.stringify(snap);
+      }
+      function settingsSyncDirty() {
+        if (settingsDirty.skip) return;
+        var pill = q('#st-dirty-pill');
+        if (!pill) return;
+        var dirty = settingsSnapshot() !== settingsBaseline;
+        pill.className = 'pill ' + (dirty ? 'pill-warn' : 'pill-ok');
+        pill.textContent = dirty ? I.t('ad_set_unsaved') : I.t('ad_set_all_saved');
+        var save = q('#st-save');
+        if (save) save.textContent = dirty ? I.t('ad_set_save_changes') : I.t('ad_set_all_saved');
+        settingsIsDirty = dirty;
+      }
+      var settingsBaseline = null;
+      var settingsIsDirty = false;
+      try { settingsBaseline = settingsSnapshot(); } catch (e) { settingsBaseline = ''; }
+      qa('input[id^="st-"]').forEach(function (el) {
+        el.addEventListener('input', settingsSyncDirty);
+        el.addEventListener('change', settingsSyncDirty);
+      });
+      qa('.switch').forEach(function (el) {
+        el.addEventListener('click', function () { setTimeout(settingsSyncDirty, 0); });
+      });
+      if (!settingsUnsavedGuard) {
+        settingsUnsavedGuard = true;
+        /* warn before leaving the site with unsaved edits */
+        window.addEventListener('beforeunload', function (e) {
+          if (!settingsIsDirty) return;
+          e.preventDefault();
+          e.returnValue = '';
+        });
+        /* warn before switching to another dashboard section */
+        q('#adm-nav').addEventListener('click', function (ev) {
+          if (!settingsIsDirty) return;
+          var a = ev.target && ev.target.closest ? ev.target.closest('a') : null;
+          if (!a || !a.dataset || !a.dataset.key || a.dataset.key === 'settings') return;
+          if (!window.confirm(I.t('ad_set_dirty_nav'))) {
+            ev.preventDefault();
+            ev.stopPropagation();
+          } else {
+            settingsIsDirty = false;
+          }
+        }, true);
+      }
 
       q('#add-banner').addEventListener('click', function () { openBannerModal(null, function () { renderSettings(host); }); });
       qa('[data-edit-banner]').forEach(function (b) {

@@ -1,49 +1,56 @@
-# Supabase SQL Execution Guide — Run 16
+# Supabase SQL Execution Guide — Run 17
 
-> **TL;DR: Run 16 requires exactly ONE new SQL execution — the Theme
-> Customization migration (`NO PUBLISH Migration - Theme Customization.sql`).**
-> It adds `site_settings.theme_config` (the active published color map) and the
-> optional `theme_presets` table (named themes, admin-only). Everything else in
-> Run 16 is code-side. Run 15's caption migration is listed as already executed
-> only if you ran it — check §1.
+> **TL;DR: Run 17 requires exactly ONE new SQL execution —
+> `NO PUBLISH Migration - Preset Descriptions.sql`** (one column for optional
+> descriptions on YOUR saved color presets). The Settings persistence fix is
+> code-only. Also still pending from earlier: the Shade Price Display
+> migration (see §0). Run 16's Theme Customization migration is required if
+> you have not executed it yet.
 
 ---
 
-## 0. Run 16 — NEW SQL requiring your manual execution
+## 0. Run 17 — NEW SQL requiring your manual execution
 
-**File:** `NO PUBLISH Migration - Theme Customization.sql`
+**File:** `NO PUBLISH Migration - Preset Descriptions.sql`
 
-**What it changes:**
-- `ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS theme_config jsonb` — the
-  ACTIVE PUBLISHED appearance configuration (a sparse map
-  `{"token": "#hex", ...}` produced by the admin Appearance section). NULL or
-  `{}` means "use the original Blush Beauty theme" — the defaults live
-  immutably in `theme.js` and the CSS fallbacks, never in the database, so
-  publishing can never overwrite them.
-- Creates `theme_presets` (id, name, config jsonb, created_at, updated_at) for
-  OPTIONAL named themes, with an `updated_at` touch trigger.
-- RLS: `theme_presets` is admin-only (`is_admin()` policy, authenticated role);
-  anon gets a SELECT grant but the policy yields zero rows. The new
-  `site_settings` column inherits the table's existing policies (public read
-  for visitors, admin-only write).
+**What it changes:** one column — `ALTER TABLE theme_presets ADD COLUMN IF NOT
+EXISTS description text NOT NULL DEFAULT ''` — for the optional description on
+YOUR saved custom color presets. The 12 built-in presets live in `theme.js`
+(immutable code) and never touch this table. Idempotent; nothing else changes.
 
-**Idempotent:** safe to run any number of times. SQL Editor → paste the whole
-file → Run.
-
-**Verification queries (read-only):**
+**Verification:**
 ```sql
-select column_name, data_type from information_schema.columns
-  where table_name = 'site_settings' and column_name = 'theme_config';   -- jsonb
-select theme_config from site_settings where id = 1;                     -- NULL before first publish
-select count(*) from public.theme_presets;                               -- 0 (as admin; 0/empty as anon)
+select column_name from information_schema.columns
+  where table_name='theme_presets' and column_name='description';  -- description
 ```
 
-**After executing:** upload the Run 16 site files (see the run changelog for
-the full list) — then Admin → Appearance is live: edit colors, preview on
-desktop/mobile, publish without naming anything, or save optional named themes.
-`wheel-spin`, `create-order` and (if you deployed it) `storage-cleanup` are
-unaffected.
+**Run 17 also fixed the Admin Settings page** (visible Save Changes bar,
+unsaved-changes warning, per-table error messages, verify-after-save). That
+fix is CODE-ONLY: every field on the Settings page already has its column in
+the database via the migrations listed in §1 — **no new migration is needed
+for the Settings fields themselves.**
+
+**Still pending from earlier (required for shade-level pricing + flash-sale
+data flow, NOT for the Settings fields):**
+`NO PUBLISH Migration - Shade Price Display and Flash Sale Data Flow.sql` —
+adds `product_shades.price`, `products.is_flash_sale` and the rewritten
+`create_order`. If you have not run it yet, run it (it is independent of M17;
+order does not matter). The Settings page already shows a warning if this
+migration is missing.
+
 ---
+
+## 1. Scripts you have ALREADY executed (do NOT run again)
+
+| File | Status |
+|---|---|
+| `NO PUBLISH Migration - Homepage Category Caption.sql` (Run 15) | ▶ Run this if you have NOT executed it yet; it is independent of Run 16. |
+| `NO PUBLISH Hotfix - Wheel Randomness no pgcrypto.sql` (Run 14.1) | ✅ Executed during the Run 14.1 session. |
+| `NO PUBLISH Migration - Wheel Enhancements and Order Spin.sql` (Run 13) | ✅ Executed by you (corrected copy shipped for fresh installs). |
+| `NO PUBLISH Migration - Wheel of Fortune.sql` (Run 12, M2) | ✅ Executed (corrected copy shipped). |
+| `NO PUBLISH Migration - Homepage Popup Settings.sql` (Run 12, M1) | ✅ Executed. |
+| `NO PUBLISH Migration - Product Cost and Inventory Valuation.sql` (Run 12, M3) | ✅ Executed. |
+| `NO PUBLISH Database Schema.sql`, shade-pricing and create_order-fix migrations (Runs 1–12 chain) | ✅ Executed. |
 
 ## 1. Scripts you have ALREADY executed (do NOT run again)
 
@@ -67,9 +74,26 @@ unaffected.
 6. `NO PUBLISH Migration - Wheel of Fortune.sql` (M2)
 7. `NO PUBLISH Migration - Wheel Enhancements and Order Spin.sql` (M13)
 8. `NO PUBLISH Migration - Homepage Category Caption.sql` (M15)
-9. `NO PUBLISH Migration - Theme Customization.sql` (M16 — Run 16)
+9. `NO PUBLISH Migration - Promo Ribbon Settings.sql`
+10. `NO PUBLISH Migration - Shade Price Display and Flash Sale Data Flow.sql`
+11. `NO PUBLISH Migration - Storage Cleanup Log.sql`
+12. `NO PUBLISH Migration - Public Read Grants and Policies.sql`
+13. `NO PUBLISH Migration - Theme Customization.sql` (M16 — Run 16)
+14. `NO PUBLISH Migration - Preset Descriptions.sql` (M17 — Run 17)
 
-pgcrypto is NEVER needed (Run 14.1 correction).
+pgcrypto is NEVER needed (Run 14.1 correction). Steps 9–12 ship the grants and
+columns that earlier runs assumed; on an existing project they are idempotent
+and safe to run in any order.
+
+## 3. Edge Functions (NOT SQL)
+
+SQL Editor work does not deploy Edge Functions. `wheel-spin` and `create-order`
+are deployed; `storage-cleanup` still needs one command (see
+`NO PUBLISH - Edge Function Audit (Run 15).md`):
+
+```bash
+npx supabase functions deploy storage-cleanup
+```
 
 ## 3. Edge Functions (NOT SQL)
 
@@ -84,18 +108,34 @@ npx supabase functions deploy storage-cleanup
 ## 4. Verification queries (read-only, safe)
 
 ```sql
--- a) Run 16: theme column + presets
+-- a) Run 17: preset descriptions
+select column_name from information_schema.columns
+  where table_name='theme_presets' and column_name='description';
+
+-- b) Run 16: theme column + presets table
 select column_name, data_type from information_schema.columns
   where table_name in ('site_settings','theme_presets')
-    and column_name in ('theme_config','config','name') order by table_name, column_name;
+    and column_name in ('theme_config','config','name','description')
+  order by table_name, column_name;
 select theme_config from site_settings where id = 1;
 
--- b) Run 15: caption columns
+-- c) Settings fields (all must exist — verified by scripts/test_run17_migrations.mjs)
+select column_name from information_schema.columns where table_name='site_settings'
+  and column_name in ('promo_ribbon_enabled','show_shade_prices','shipping_fee','whatsapp_message_en');
+select column_name from information_schema.columns where table_name='homepage_settings'
+  and column_name in ('flash_title_en','home_categories_sub_ar');
+
+-- d) Run 15: caption columns
 select id, home_categories_sub_en, home_categories_sub_ar from homepage_settings;
 
--- c) Run 14.1: wheel_spin is pgcrypto-free (visual check of the definition)
+-- e) Run 14.1: wheel_spin is pgcrypto-free
 select pg_get_functiondef('public.wheel_spin(uuid,text,uuid,text,boolean)'::regprocedure);
 ```
+
+## 5. Dependencies & order
+
+M16 depends only on `site_settings` (original schema) and `public.is_admin()`
+(original schema). No other object is touched. Fresh installs: §2.
 
 ## 5. Dependencies & order
 

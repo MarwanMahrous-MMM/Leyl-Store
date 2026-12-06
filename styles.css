@@ -2404,3 +2404,10 @@ input[type="radio"] { accent-color: var(--t-radio-accent, var(--ink)); }
 .b-pdp-share[disabled], .b-pdp-share.is-disabled { background: var(--t-btn-pdp-share-dis-bg, var(--t-btn-ghost-dis-bg, transparent)); color: var(--t-btn-pdp-share-dis-text, var(--t-btn-ghost-dis-text, #675F56)); border-color: var(--t-btn-pdp-share-dis-border, var(--t-btn-ghost-dis-border, #D8CFC2)); }
 .b-pdp-share .icon, .b-pdp-share svg { color: var(--t-btn-pdp-share-icon, var(--t-btn-ghost-icon, #675F56)); }
 .b-pdp-share:hover .icon, .b-pdp-share:hover svg { color: var(--t-btn-pdp-share-icon-hover, var(--t-btn-ghost-icon-hover, #2C2823)); }
+
+/* Run 17: typography color tokens (body/headings/links) — fallbacks keep
+   the original rendering identical; presets/editor override via --t- */
+body { color: var(--t-body-text, var(--ink)); }
+h1, h2, h3, h4 { color: var(--t-heading-color, var(--ink)); }
+a { color: var(--t-link-color, inherit); }
+a:hover { color: var(--t-link-hover, inherit); }

@@ -284,14 +284,27 @@
     return client.from('theme_presets').select('*').order('created_at', { ascending: false })
       .then(function (res) { if (res.error) throw res.error; return res.data || []; });
   }
-  function saveThemePreset(name, cfg) {
+  function saveThemePreset(name, description, cfg) {
+    /* Run 17: description is optional ("" allowed). Backward compatible:
+       called with (name, cfg) the second argument is treated as the config. */
+    if (arguments.length === 2) { cfg = description; description = ''; }
     if (MODE === 'demo') {
-      var p = { id: 'preset-' + Date.now(), name: name, config: cfg, created_at: new Date().toISOString() };
+      var p = { id: 'preset-' + Date.now(), name: name, description: description || '', config: cfg, created_at: new Date().toISOString() };
       DEMO.theme_presets = [p].concat(DEMO.theme_presets || []);
       return Promise.resolve(p);
     }
-    return client.from('theme_presets').insert({ name: name, config: cfg }).select().single()
+    return client.from('theme_presets').insert({ name: name, description: description || '', config: cfg }).select().single()
       .then(function (res) { if (res.error) throw res.error; return res.data; });
+  }
+  function updateThemePreset(id, description, cfg) {
+    if (MODE === 'demo') {
+      DEMO.theme_presets = (DEMO.theme_presets || []).map(function (p) {
+        return p.id === id ? Object.assign({}, p, { description: description || '', config: cfg }) : p;
+      });
+      return Promise.resolve(true);
+    }
+    return client.from('theme_presets').update({ description: description || '', config: cfg }).eq('id', id)
+      .then(function (res) { if (res.error) throw res.error; return true; });
   }
   function deleteThemePreset(id) {
     if (MODE === 'demo') {
@@ -1502,6 +1515,7 @@
     saveThemeConfig: saveThemeConfig,
     getThemePresets: getThemePresets,
     saveThemePreset: saveThemePreset,
+    updateThemePreset: updateThemePreset,
     deleteThemePreset: deleteThemePreset,
     getBanners: getBanners,
     getCategories: getCategories,
