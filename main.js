@@ -26,6 +26,8 @@
     chevRight: '<path d="m9 18 6-6-6-6"/>',
     chevLeft: '<path d="m15 18-6-6 6-6"/>',
     arrowRight: '<path d="M5 12h14"/><path d="m13 6 6 6-6 6"/>',
+    chevronUp: '<path d="m18 15-6-6-6 6"/>',   /* Run 20: manual ordering */
+    chevronDown: '<path d="m6 9 6 6 6-6"/>',  /* Run 20: manual ordering */
     arrowLeft: '<path d="M19 12H5"/><path d="m11 6-6 6 6 6"/>',
     trash: '<path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6M14 11v6"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
@@ -835,10 +837,11 @@
           ? (s.tagline_ar || s.tagline_en || '')
           : (s.tagline_en || s.tagline_ar || '')) || I.t('ft_about_default');
 
+        /* Run 20: keep the two-part wordmark typography consistent with the
+           navbar (the old single-span overwrite collapsed the name). */
         var brandSlot = host.querySelector('.foot-logo');
-        var bname = I.lang === 'ar' ? (s.brand_name_ar || 'BLUSH') : (s.brand_name_en || 'BLUSH');
-        if (s.brand_name_en || s.brand_name_ar) {
-          brandSlot.innerHTML = '<span class="brand-main">' + esc(bname) + '</span>';
+        if (brandSlot && (s.brand_name_en || s.brand_name_ar)) {
+          brandSlot.innerHTML = wordmarkHtml(s);
         }
 
         var care = host.querySelector('[data-foot-care]');
@@ -867,10 +870,21 @@
         follow.innerHTML = followHtml;
 
         var rights = host.querySelector('[data-foot-rights]');
-        rights.textContent = I.t('ft_rights', { y: new Date().getFullYear() });
+        /* Run 20: the footer copyright is a public-facing brand identity
+         location — it follows the configured business name. */
+      var brandForRights = (window.BB_BRAND && BB_BRAND.brandName(BB_BRAND.cached(), I.lang)) || null;
+      var live = brandForRights;
+      if (!live && s && (s.brand_name_en || s.brand_name_ar)) {
+        live = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en) : (s.brand_name_en || s.brand_name_ar);
+      }
+      rights.textContent = I.t('ft_rights', { y: new Date().getFullYear(), brand: live || 'Blush Beauty' });
       }).catch(function () {
         var rights = host.querySelector('[data-foot-rights]');
-        if (rights) rights.textContent = I.t('ft_rights', { y: new Date().getFullYear() });
+        if (rights) {
+          var liveName = (window.BB_BRAND && BB_BRAND.brandName(BB_BRAND.cached(), I.lang)) ||
+            (s && (I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en) : (s.brand_name_en || s.brand_name_ar))) || 'Blush Beauty';
+          rights.textContent = I.t('ft_rights', { y: new Date().getFullYear(), brand: liveName });
+        }
         var care = host.querySelector('[data-foot-care]');
         if (care && care.querySelectorAll('a, p').length <= 1) {
           care.innerHTML = '<h3 class="foot-title">' + I.t('ft_care') + '</h3><p class="foot-muted">' + I.t('ft_cod_note') + '</p>';

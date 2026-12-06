@@ -65,12 +65,48 @@
     }
     if (link.getAttribute('href') !== href) link.setAttribute('href', href);
   }
+  /* ---------- Run 20: social sharing metadata (og/twitter) ----------
+     Static defaults live in each page's <head> for crawlers; here the
+     CONFIGURED sharing text/language updates the tags for browsers and
+     in-app previews. WhatsApp/Facebook crawlers do not run JavaScript:
+     they read the STATIC defaults unless the page is regenerated at
+     deploy time — the admin Settings preview explains this limitation. */
+  function setMeta(attr, key, content) {
+    var el = document.querySelector('meta[' + attr + '="' + key + '"]');
+    if (!el) {
+      el = document.createElement('meta');
+      el.setAttribute(attr, key);
+      document.head.appendChild(el);
+    }
+    if (el.getAttribute('content') !== content) el.setAttribute('content', content);
+  }
+  function applyShareMeta(s, l) {
+    var name = brandName(s, l) || 'Blush Beauty';
+    var t = String(document.title || '');
+    var m = t.split(/\s*[|\u2014]\s*/);
+    var page = m.length > 1 ? m.slice(0, -1).join(' | ') : '';
+    var shareTitle = (l === 'ar' ? (s.share_title_ar || s.share_title_en || '') : (s.share_title_en || s.share_title_ar || '')) ||
+      (page ? page + ' \u2014 ' + name : name);
+    var shareDesc = (l === 'ar' ? (s.share_desc_ar || s.share_desc_en || '') : (s.share_desc_en || s.share_desc_ar || ''));
+    var img = s.share_image_url || '';
+    setMeta('property', 'og:title', shareTitle);
+    setMeta('property', 'og:site_name', name);
+    if (shareDesc) setMeta('property', 'og:description', shareDesc);
+    setMeta('property', 'og:url', window.location.origin + window.location.pathname);
+    if (img) {
+      setMeta('property', 'og:image', img);
+      setMeta('name', 'twitter:image', img);
+    }
+    setMeta('name', 'twitter:title', shareTitle);
+    if (shareDesc) setMeta('name', 'twitter:description', shareDesc);
+  }
   function applyAll() {
     var s = cached();
     if (!s) return;
     var l = lang();
     applyTitle(s, l);
     applyFavicon(s, l);
+    applyShareMeta(s, l);
   }
 
   /* 1. synchronous apply: brand.js loads in <head> after <title>, so the
@@ -96,6 +132,7 @@
     brandName: brandName,
     applyTitle: applyTitle,
     applyFavicon: applyFavicon,
+    applyShareMeta: applyShareMeta,
     applyAll: applyAll
   };
 })();

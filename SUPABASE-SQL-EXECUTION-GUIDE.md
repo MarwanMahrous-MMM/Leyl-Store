@@ -1,4 +1,4 @@
-# Supabase SQL Execution Guide — Run 19
+# Supabase SQL Execution Guide — Run 20
 
 > **TL;DR: Run 18 requires ONE corrective SQL execution —
 > `NO PUBLISH Migration - Corrective Settings Columns.sql`** — it adds the
@@ -11,38 +11,44 @@
 
 ---
 
-## 0. Run 19 — NEW SQL requiring your manual execution
+## 0. Run 20 — NEW SQL requiring your manual execution (2 files)
 
-**File:** `NO PUBLISH Migration - Corrective Demo Cleanup Function.sql` — **CORRECTIVE** (one file for Run 19).
+**Files (both idempotent, in this order):**
 
-**Why:** the demo-cleanup error `Could not find the function public.cleanup_demo_data
-without parameters in the schema cache` happened because the zero-argument
-`public.cleanup_demo_data()` function was NEVER CREATED — the base schema granted
-execute on it and the frontend always called it with no arguments, but the CREATE
-FUNCTION statement for that exact signature was never shipped. This file creates it:
-admin-only (gated on am_i_admin() INSIDE the function), deletes ONLY rows marked
-`is_demo = true` in FK-safe order (orders → products → customers → banners; all
-children cascade), returns the deleted counts AND the demo image URLs, which the
-frontend then cleans through the EXISTING reference-counted Storage helpers (shared
-images are preserved automatically; the private payment-proofs bucket is never touched).
+1. `NO PUBLISH Migration - Product Manual Ordering.sql`
+   - Adds `products.display_order` (nullable) + `products_display_order_idx`.
+   - Creates `admin_reorder_product(p_product_id uuid, p_target integer)` —
+     ONE atomic, admin-only RPC (gated on `is_admin()` INSIDE; execute granted
+     to `authenticated` only). It re-ranks ACTIVE products only (manual
+     positions are SHOP positions) using the deterministic rule
+     `display_order ASC NULLS LAST, created_at DESC` — no gaps, no duplicates,
+     no product rows touched beyond their `display_order`.
+   - Updates `shop_product_ids()`: the default listing (and any sort that is
+     not an explicit price/bestseller choice) now leads with the manual order,
+     then newest-first. Explicit price sorting and Bestsellers behave exactly
+     as before; Flash Sales / featured / category filtering keep their logic.
 
-- Idempotent (`create or replace`), no RLS policy weakened, no service-role key used.
-- No other database changes are needed for Run 19: the contrast/theme fixes are
-  code-only, and dynamic branding reads the EXISTING Brand Settings.
+2. `NO PUBLISH Migration - Social Sharing Settings.sql`
+   - Adds `share_title_en`, `share_title_ar`, `share_desc_en`, `share_desc_ar`,
+     `share_image_url` to `site_settings` (empty default = keep the website's
+     existing static sharing text — no invented marketing copy).
 
 **Verification:**
 ```sql
 select proname, pronargs from pg_proc
-  where pronamespace = 'public'::regnamespace and proname = 'cleanup_demo_data';
--- one row, pronargs = 0
-select has_function_privilege('authenticated', 'public.cleanup_demo_data()', 'execute');
--- true
+  where pronamespace='public'::regnamespace and proname='admin_reorder_product';
+-- one row, pronargs = 2
+select column_name from information_schema.columns
+  where table_name='site_settings' and column_name like 'share_%';
+-- five rows
 ```
-Then: Admin → Demo Data → the preview counts load and DELETE DEMO DATA (typed
-confirmation) reports the deleted counts.
+Then: Admin → Products → "Product ordering" panel (search → pick → Move to
+position; or the arrows in the Order column) and Admin → Settings → Social
+Sharing / Website Link Preview.
 
-**Run 18's corrective migration** (`NO PUBLISH Migration - Corrective Settings
-Columns.sql`) is still required if you have not run it yet.
+**Run 19's corrective migration** (`Corrective Demo Cleanup Function.sql`) and
+**Run 18's** (`Corrective Settings Columns.sql`) are still required if not yet
+executed.
 
 ---
 
@@ -112,6 +118,8 @@ Columns.sql`) is still required if you have not run it yet.
 14. `NO PUBLISH Migration - Preset Descriptions.sql` (Run 17)
 15. `NO PUBLISH Migration - Corrective Settings Columns.sql` (Run 18)
 16. `NO PUBLISH Migration - Corrective Demo Cleanup Function.sql` (Run 19)
+17. `NO PUBLISH Migration - Product Manual Ordering.sql` (Run 20)
+18. `NO PUBLISH Migration - Social Sharing Settings.sql` (Run 20)
 
 pgcrypto is NEVER needed (Run 14.1 correction).
 

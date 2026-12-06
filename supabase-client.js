@@ -158,6 +158,7 @@
       bestseller: !!row.is_bestseller,
       flash: !!row.is_flash_sale,
       isDemo: !!row.is_demo, /* Run 19: surface the demo marker (admin cleanup UX + tests) */
+      displayOrder: (row.display_order === null || row.display_order === undefined) ? null : Number(row.display_order), /* Run 20 */
       sales: Number(row.sales_count) || 0,
       createdAt: row.created_at,
       images: images,
@@ -1348,6 +1349,16 @@
     },
     cleanupPreview: function () {
       return client.rpc('cleanup_demo_preview');
+    },
+    /* ---- Run 20: manual product ordering (atomic, admin-only RPC) ---- */
+    reorderProduct: function (productId, targetPosition) {
+      if (MODE === 'demo') {
+        return Promise.reject(new Error('Product ordering is stored in Supabase.'));
+      }
+      return client.rpc('admin_reorder_product', {
+        p_product_id: productId,
+        p_target: Number(targetPosition)
+      });
     },
     cleanupRun: function () {
       return client.rpc('cleanup_demo_data');

@@ -1429,6 +1429,19 @@
       '<span class="spacer"></span>' +
       '<button type="button" class="btn btn-primary" class="b-add-new" class="b-add-new" class="b-add-new" id="p-add">' + UI.icon('plus', 15) + I.t('ad_add_product') + '</button>' +
       '</div>' +
+      /* Run 20: manual ordering panel — search, position input + Move */
+      '<div class="adm-card" style="margin-bottom:14px">' +
+      '<div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + I.t('ad_order_title') + '</h2></div>' +
+      '<p class="hint mb-2">' + I.t('ad_order_hint') + '</p>' +
+      '<input class="input search-input" id="po-search" placeholder="' + I.t('ad_order_pick') + '" style="max-width:340px">' +
+      '<div id="po-results" style="margin-top:10px"></div>' +
+      '<div class="flex-between" style="gap:10px;flex-wrap:wrap;margin-top:10px" id="po-move-row" hidden>' +
+      '<span class="hint" id="po-sel-label"></span>' +
+      '<span class="flex" style="gap:8px">' +
+      '<input class="input is-ltr" type="number" min="1" id="po-target" style="max-width:110px" placeholder="' + I.t('ad_order_position') + '">' +
+      '<button type="button" class="btn btn-primary btn-sm" id="po-move">' + I.t('ad_order_move') + '</button>' +
+      '</span></div>' +
+      '</div>' +
       '<div id="p-table"></div>';
 
     q('#p-search').value = prodUi.search;
@@ -1438,11 +1451,76 @@
     q('#p-cat').addEventListener('change', function () { prodUi.cat = this.value; prodUi.shown = 25; draw(); });
     q('#p-add').addEventListener('click', function () { openProductModal(null, function () { draw(); }); });
 
+    /* ---------- Run 20: manual ordering panel ---------- */
+    var poTerm = '';
+    var poSel = null; /* { id, name } */
+    q('#po-search').addEventListener('input', function () {
+      poTerm = this.value.toLowerCase();
+      drawPo();
+    });
+    q('#po-move').addEventListener('click', function () {
+      var btn = this;
+      if (!poSel) return;
+      var target = parseInt(q('#po-target').value, 10);
+      if (!target || target < 1) { UI.toast(I.t('ad_order_invalid'), 'error'); return; }
+      btn.disabled = true;
+      DB.admin.reorderProduct(poSel.id, target).then(function (res) {
+        if (res.error) throw res.error;
+        btn.disabled = false;
+        UI.toast(I.t('ad_order_moved', { n: String((res.data && res.data.to_position) || target) }), 'ok');
+        prodUi.shown = Math.max(prodUi.shown, (res.data && res.data.to_position) || target);
+        draw();
+      }).catch(function (err) {
+        btn.disabled = false;
+        UI.toast(err.message || I.t('error_generic'), 'error');
+      });
+    });
+
+    function drawPo(positionOf) {
+      var wrap = q('#po-results');
+      var all = prodUi.orderIndex ? Object.keys(prodUi.orderIndex) : [];
+      var matches = (prodUi.orderList || []).filter(function (row) {
+        return !poTerm || (row.name + ' ' + row.sku).toLowerCase().indexOf(poTerm) !== -1;
+      }).slice(0, 8);
+      wrap.innerHTML = matches.length
+        ? matches.map(function (row) {
+            return '<button type="button" class="btn btn-ghost btn-sm" data-po-id="' + esc(row.id) + '" style="margin:0 6px 6px 0">' +
+              '#' + row.pos + ' · ' + esc(row.name) + (row.sku ? ' (' + esc(row.sku) + ')' : '') + '</button>';
+          }).join('')
+        : '<span class="hint">' + I.t('ad_order_no_match') + '</span>';
+      wrap.querySelectorAll('[data-po-id]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var row = (prodUi.orderList || []).filter(function (r) { return r.id === b.dataset.poId; })[0];
+          if (!row) return;
+          poSel = row;
+          q('#po-sel-label').textContent = I.t('ad_order_current', { n: String(row.pos), name: row.name });
+          q('#po-move-row').hidden = false;
+          q('#po-target').value = String(row.pos);
+          q('#po-target').focus();
+        });
+      });
+    }
+
     draw();
 
     function draw() {
       Promise.all([loadProducts(), loadCategories()]).then(function (res) {
         var products = res[0], cats = res[1];
+        /* Run 20: deterministic manual-order index — mirrors the
+           admin_reorder_product / shop_product_ids ordering rule
+           (ACTIVE products only: manual positions are SHOP positions;
+           display_order ASC NULLS LAST, newest first). */
+        prodUi.orderList = products.filter(function (p) { return p.isActive !== false && p.is_active !== false; }).slice().sort(function (a, b) {
+          var da = (a.displayOrder === null || a.displayOrder === undefined) ? Infinity : a.displayOrder;
+          var dbb = (b.displayOrder === null || b.displayOrder === undefined) ? Infinity : b.displayOrder;
+          if (da !== dbb) return da - dbb;
+          return new Date(b.createdAt || 0) - new Date(a.createdAt || 0);
+        }).map(function (row, idx) {
+          return { id: row.id, pos: idx + 1, name: I.lang === 'ar' ? (row.nameAr || row.nameEn || row.name_ar || '') : (row.nameEn || row.nameAr || row.name_en || ''), sku: row.sku || '' };
+        });
+        prodUi.orderIndex = {};
+        prodUi.orderList.forEach(function (row) { prodUi.orderIndex[row.id] = row.pos; });
+        drawPo();
         var sel = q('#p-cat');
         var current = prodUi.cat;
         sel.innerHTML = '<option value="all">' + I.t('ad_all_categories') + '</option>' +
@@ -1467,7 +1545,7 @@
         var rows = list.slice(0, prodUi.shown);
         q('#p-table').innerHTML =
           '<div class="adm-table-wrap"><table class="adm-table"><thead><tr>' +
-          '<th>' + I.t('ad_th_name') + '</th><th>' + I.t('ad_th_sku') + '</th><th>' + I.t('ad_th_category') + '</th>' +
+          '<th>' + I.t('ad_th_order') + '</th><th>' + I.t('ad_th_name') + '</th><th>' + I.t('ad_th_sku') + '</th><th>' + I.t('ad_th_category') + '</th>' +
           '<th>' + I.t('ad_th_price') + '</th><th>' + I.t('ad_th_stock') + '</th><th>' + I.t('ad_th_status') + '</th><th></th>' +
           '</tr></thead><tbody>' +
           (rows.length ? rows.map(function (p) {
@@ -1476,7 +1554,13 @@
             var priceCell = '<b>' + money(onSale ? p.discount_price : p.price) + '</b>' +
               (onSale ? '<div class="t-sub"><s>' + money(p.price) + '</s> \u00b7 ' +
                 Math.round((1 - p.discount_price / p.price) * 100) + '%</div>' : '');
+            var myPos = prodUi.orderIndex ? prodUi.orderIndex[p.id] : null;
             return '<tr>' +
+              '<td class="num-cell" style="white-space:nowrap">' +
+              '<span class="t-sub" style="display:inline-block;min-width:30px">' + (myPos ? '#' + myPos : '\u2014') + '</span>' +
+              '<button type="button" class="icon-sm" data-order-up="' + esc(p.id) + '" aria-label="' + I.t('ad_order_up') + '"' + (myPos === 1 ? ' disabled' : '') + '>' + UI.icon('chevron-up', 14) + '</button>' +
+              '<button type="button" class="icon-sm" data-order-dn="' + esc(p.id) + '" aria-label="' + I.t('ad_order_down') + '"' + (myPos === (prodUi.orderList || []).length ? ' disabled' : '') + '>' + UI.icon('chevron-down', 14) + '</button>' +
+              '</td>' +
               '<td><div class="adm-cell-flex">' + thumbHtml(p) +
               '<div><div class="t-name">' + esc(prodName(p)) + '</div><div class="t-sub">' + esc(I.lang === 'ar' ? p.name_en : p.name_ar) + '</div></div></div></td>' +
               '<td class="num-cell">' + esc(p.sku) + '</td>' +
@@ -1491,12 +1575,46 @@
               '<button type="button" class="icon-sm b-row-edit" data-edit="' + esc(p.id) + '" aria-label="' + I.t('ad_edit') + '">' + UI.icon('edit', 15) + '</button>' +
               '<button type="button" class="icon-sm b-row-delete" data-del="' + esc(p.id) + '" aria-label="' + I.t('ad_delete') + '">' + UI.icon('trash', 15) + '</button>' +
               '</div></td></tr>';
-          }).join('') : emptyRow(8)) +
+          }).join('') : emptyRow(9)) +
           '</tbody></table></div>' +
           (list.length > prodUi.shown ? '<div class="adm-load-more"><button type="button" class="btn btn-ghost btn-sm" id="p-more">' + I.t('ad_load_more') + '</button></div>' : '');
 
         var more = q('#p-more');
         if (more) more.addEventListener('click', function () { prodUi.shown += 25; draw(); });
+        /* Run 20: per-row move up/down (one position at a time) */
+        function orderStep(id, dir) {
+          var myPos = prodUi.orderIndex ? prodUi.orderIndex[id] : null;
+          if (!myPos) return;
+          var target = myPos + dir;
+          if (target < 1 || target > (prodUi.orderList || []).length) return;
+          DB.admin.reorderProduct(id, target).then(function (res) {
+            if (res.error) throw res.error;
+            draw();
+          }).catch(function (err) { UI.toast(err.message || I.t('error_generic'), 'error'); });
+        }
+        qa('[data-order-up]').forEach(function (b) {
+          b.addEventListener('click', function () { orderStep(b.dataset.orderUp, -1); });
+        });
+        qa('[data-order-dn]').forEach(function (b) {
+          b.addEventListener('click', function () { orderStep(b.dataset.orderDn, 1); });
+        });
+        /* Run 20: per-row move up/down (one position at a time) */
+        function orderStep(id, dir) {
+          var myPos = prodUi.orderIndex[id];
+          if (!myPos) return;
+          var target = myPos + dir;
+          if (target < 1 || target > prodUi.orderList.length) return;
+          DB.admin.reorderProduct(id, target).then(function (res) {
+            if (res.error) throw res.error;
+            draw();
+          }).catch(function (err) { UI.toast(err.message || I.t('error_generic'), 'error'); });
+        }
+        qa('[data-order-up]').forEach(function (b) {
+          b.addEventListener('click', function () { orderStep(b.dataset.orderUp, -1); });
+        });
+        qa('[data-order-dn]').forEach(function (b) {
+          b.addEventListener('click', function () { orderStep(b.dataset.orderDn, 1); });
+        });
         qa('[data-edit]').forEach(function (b) {
           b.addEventListener('click', function () {
             var p = products.find(function (x) { return x.id === b.dataset.edit; });
@@ -3276,6 +3394,30 @@
         '<input type="color" class="input is-ltr" id="st-ribbon-color" value="' + esc(s.promo_ribbon_color || '#F72585') + '"></div>' +
         '</div>' +
 
+        /* ---------- Run 20: Social Sharing / Website Link Preview ---------- */
+        '<div class="adm-card"><div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + I.t('ad_share_title') + '</h2>' +
+        '<button type="button" class="btn btn-primary btn-sm b-save" id="st-save-share">' + I.t('ad_set_save_changes') + '</button></div>' +
+        '<p class="hint mb-2">' + I.t('ad_share_hint') + '</p>' +
+        '<p class="hint mb-2" id="st-err-note-share" style="color:var(--danger)"></p>' +
+        '<div class="adm-form-grid g2 mt-2">' +
+        field(f('share-t-en'), I.t('ad_share_t_en'), s.share_title_en) +
+        field(f('share-t-ar'), I.t('ad_share_t_ar'), s.share_title_ar, 'rtl') +
+        field(f('share-d-en'), I.t('ad_share_d_en'), s.share_desc_en) +
+        field(f('share-d-ar'), I.t('ad_share_d_ar'), s.share_desc_ar, 'rtl') +
+        '</div>' +
+        '<div class="field mt-2"><label>' + I.t('ad_share_img') + '</label>' +
+        '<input class="input is-ltr" id="st-share-img" value="' + esc(s.share_image_url || '') + '" placeholder="https://\u2026">' +
+        '<p class="hint mt-1">' + I.t('ad_share_img_hint') + '</p></div>' +
+        '<div class="mt-2" style="max-width:420px;border:1px solid var(--line);border-radius:10px;overflow:hidden">' +
+        '<div id="share-prev-img" style="height:150px;background:var(--blush-wash) center/cover no-repeat"></div>' +
+        '<div style="padding:10px 12px">' +
+        '<div class="t-sub" id="share-prev-url"></div>' +
+        '<div class="t-name" id="share-prev-title" style="font-size:15px"></div>' +
+        '<div class="t-sub" id="share-prev-desc"></div>' +
+        '</div></div>' +
+        '<p class="hint mt-1">' + I.t('ad_share_preview_note') + '</p>' +
+        '</div>' +
+
         '<div class="adm-card"><h2>' + I.t('ad_set_home') + '</h2>' +
         '<div class="adm-form-grid g2">' +
         field(f('flash-en'), I.t('ad_set_flash_t_en'), hp.flash_title_en) +
@@ -3558,6 +3700,49 @@
           return verifySection('site_settings', submitted, RIBBON_KEYS);
         }).then(function () {
           saveSuccess(host, ['sw-ribbon', 'ribbon-en', 'ribbon-ar', 'ribbon-color']);
+        }).catch(function (err) {
+          saveFail(btn, err, errNote);
+        });
+      });
+
+      /* ---------- Run 20: Social Sharing — dedicated Save Changes ---------- */
+      function drawSharePreview() {
+        var lang = I.lang === 'ar' ? 'ar' : 'en';
+        var t = val(f('share-t-' + (lang === 'ar' ? 'ar' : 'en'))) || val(f('share-t-en')) || I.t('share_title_default');
+        var d = val(f('share-d-' + (lang === 'ar' ? 'ar' : 'en'))) || val(f('share-d-en')) || I.t('share_desc_default');
+        var img = val(f('share-img')) || '';
+        var urlEl = q('#share-prev-url'), tEl = q('#share-prev-title'), dEl = q('#share-prev-desc'), iEl = q('#share-prev-img');
+        if (!tEl) return;
+        tEl.textContent = t;
+        dEl.textContent = d;
+        urlEl.textContent = window.location.origin + '/index.html';
+        iEl.style.backgroundImage = img ? 'url("' + img + '")' : 'none';
+      }
+      ['share-t-en', 'share-t-ar', 'share-d-en', 'share-d-ar', 'share-img'].forEach(function (id) {
+        var el = q('#' + f(id)); /* f(id) = 'st-' + id — the rendered input id */
+        if (el) el.addEventListener('input', drawSharePreview);
+      });
+      drawSharePreview();
+
+      q('#st-save-share').addEventListener('click', function () {
+        if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
+        var btn = this, errNote = q('#st-err-note-share');
+        btn.disabled = true;
+        btn.textContent = I.t('ad_set_saving');
+        settingsNote(errNote, '');
+        var submitted = {
+          share_title_en: val(f('share-t-en')),
+          share_title_ar: val(f('share-t-ar')),
+          share_desc_en: val(f('share-d-en')),
+          share_desc_ar: val(f('share-d-ar')),
+          share_image_url: val(f('share-img'))
+        };
+        var SHARE_KEYS = Object.keys(submitted);
+        updateWithColumnFallback('site_settings', submitted).then(function () {
+          return verifySection('site_settings', submitted, SHARE_KEYS);
+        }).then(function () {
+          saveSuccess(host, ['share-t-en', 'share-t-ar', 'share-d-en', 'share-d-ar', 'share-img']);
+          drawSharePreview();
         }).catch(function (err) {
           saveFail(btn, err, errNote);
         });
