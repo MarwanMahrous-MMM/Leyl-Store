@@ -105,8 +105,8 @@
         (opts.typeInput ?
           '<input class="input confirm-input" type="text" autocomplete="off" placeholder="' + esc(opts.typeText || '') + '">' : '') +
         '<div class="modal-actions">' +
-        '<button class="btn btn-ghost" data-act="cancel">' + esc(opts.cancelLabel || I.t('ad_cancel')) + '</button>' +
-        '<button class="btn ' + (opts.danger ? 'btn-danger' : 'btn-primary') + '" data-act="ok">' + esc(opts.okLabel || I.t('ad_save')) + '</button>' +
+        '<button class="btn btn-ghost b-modal-cancel" data-act="cancel">' + esc(opts.cancelLabel || I.t('ad_cancel')) + '</button>' +
+        '<button class="btn ' + (opts.danger ? 'btn-danger b-modal-danger' : 'btn-primary b-modal-ok') + '" data-act="ok">' + esc(opts.okLabel || I.t('ad_save')) + '</button>' +
         '</div></div>';
       document.body.appendChild(back);
       document.body.classList.add('no-scroll');
@@ -196,8 +196,8 @@
       '<h3 class="modal-title">' + esc(I.t('share_title')) + '</h3>' +
       '<p class="modal-text">' + esc(DB.locName(p)) + '</p>' +
       '<div class="modal-actions">' +
-      '<button type="button" class="btn btn-ghost" data-share-wa>' + icon('whatsapp', 16) + I.t('share_wa') + '</button>' +
-      '<button type="button" class="btn btn-primary" data-share-copy>' + icon('copy', 16) + I.t('share_copy') + '</button>' +
+      '<button type="button" class="btn btn-ghost b-share-wa" data-share-wa>' + icon('whatsapp', 16) + I.t('share_wa') + '</button>' +
+      '<button type="button" class="btn btn-primary b-share-copy" data-share-copy>' + icon('copy', 16) + I.t('share_copy') + '</button>' +
       '</div></div>';
     document.body.appendChild(back);
     document.body.classList.add('no-scroll');
@@ -961,7 +961,7 @@
     back.className = 'bb-popup-backdrop';
     back.innerHTML =
       '<div class="bb-popup' + (hasImage && hasText ? ' has-image' : '') + (hasImage && !hasText ? ' is-image-only' : '') + '" role="dialog" aria-modal="true">' +
-      '<button type="button" class="bb-popup-x icon-btn" aria-label="' + esc(I.t('close')) + '">' + icon('x', 20) + '</button>' +
+      '<button type="button" class="bb-popup-x icon-btn b-close-x" aria-label="' + esc(I.t('close')) + '">' + icon('x', 20) + '</button>' +
       (hasImage ? '<div class="bb-popup-media"><img src="' + esc(cfg.popup_image_url) + '" alt="' +
         esc(I.lang === 'ar' ? (cfg.popup_title_ar || cfg.popup_title_en || '') : (cfg.popup_title_en || cfg.popup_title_ar || '')) + '" decoding="async"></div>' : '') +
       (hasText ? '<div class="bb-popup-body">' +
@@ -974,7 +974,7 @@
         (cfg.popup_discount_en || cfg.popup_discount_ar ? '<p class="bb-popup-discount">' +
           esc(I.lang === 'ar' ? (cfg.popup_discount_ar || cfg.popup_discount_en) : (cfg.popup_discount_en || cfg.popup_discount_ar)) + '</p>' : '') +
         (cfg.popup_cta_text_en || cfg.popup_cta_text_ar || cfg.popup_cta_url ?
-          '<a class="btn btn-primary bb-popup-cta" href="' + esc(safeHref(cfg.popup_cta_url)) + '">' +
+          '<a class="btn btn-primary b-popup-cta bb-popup-cta" href="' + esc(safeHref(cfg.popup_cta_url)) + '">' +
           esc(I.lang === 'ar' ? (cfg.popup_cta_text_ar || cfg.popup_cta_text_en || I.t('banner_cta')) : (cfg.popup_cta_text_en || cfg.popup_cta_text_ar || I.t('banner_cta'))) + '</a>' : '') +
         '</div>' : '') +
       '</div>';
@@ -1072,7 +1072,7 @@
       var fab = document.createElement('button');
       fab.type = 'button';
       fab.id = WHEEL_FAB_ID;
-      fab.className = 'bb-wheel-fab';
+      fab.className = 'bb-wheel-fab b-wheel-fab';
       fab.setAttribute('aria-label', I.t('wheel_fab'));
       fab.innerHTML = icon('gift', 22) + '<span>' + esc(I.t('wheel_fab')) + '</span>';
       fab.addEventListener('click', function () { openWheelModal(st, segs); });
@@ -1080,14 +1080,51 @@
     }).catch(function () { /* optional feature — skip silently */ });
   }
 
+  /* Run 16: the fallback palette is themeable (wheel-palette-1..6) —
+       the per-prize colours from the admin stay authoritative. */
+  function wheelTones() {
+    var tones = ['#F72585', '#B5179E', '#7209B7', '#560BAD', '#F8E9F1', '#FFB3C6'];
+    try {
+      var cs = getComputedStyle(document.documentElement);
+      for (var ti = 0; ti < 6; ti++) {
+        var tv = cs.getPropertyValue('--t-wheel-palette-' + (ti + 1)).trim();
+        if (tv) tones[ti] = tv;
+      }
+    } catch (e) { /* keep captured defaults */ }
+    return tones;
+  }
+
+  /* Run 16: the fallback palette is themeable (wheel-palette-1..6).
+     wheel_public_state() injects the ORIGINAL per-position default tones
+     server-side for prizes without a configured colour — wheelSegColor()
+     treats those as "unset" and substitutes the themed tone for the same
+     position. Admin-configured prize colours stay authoritative. */
+  var WHEEL_DEFAULT_TONES = ['#F72585', '#B5179E', '#7209B7', '#560BAD', '#F8E9F1', '#FFB3C6'];
+  function wheelTones() {
+    var tones = WHEEL_DEFAULT_TONES.slice();
+    try {
+      var cs = getComputedStyle(document.documentElement);
+      for (var ti = 0; ti < 6; ti++) {
+        var tv = cs.getPropertyValue('--t-wheel-palette-' + (ti + 1)).trim();
+        if (tv) tones[ti] = tv;
+      }
+    } catch (e) { /* keep captured defaults */ }
+    return tones;
+  }
+  function wheelSegColor(s, i) {
+    var raw = ((s && s.color) || '').toLowerCase();
+    if (!raw || raw === WHEEL_DEFAULT_TONES[i % 6].toLowerCase()) {
+      return wheelTones()[i % 6];
+    }
+    return s.color;
+  }
   function wheelGradient(segs) {
     /* conic-gradient stops for the visual wheel; colours cycle through
-       the brand palette when a segment has no configured colour. */
-    var tones = ['#F72585', '#B5179E', '#7209B7', '#560BAD', '#F8E9F1', '#FFB3C6'];
+       the themed palette when a segment has no configured colour. */
     var stops = [], acc = 0;
     var step = 360 / segs.length;
     segs.forEach(function (s, i) {
-      var c = s.color || tones[i % tones.length];
+      var c = wheelSegColor(s, i);
       stops.push(c + ' ' + acc.toFixed(2) + 'deg ' + (acc + step).toFixed(2) + 'deg');
       acc += step;
     });
@@ -1110,8 +1147,8 @@
     var html = '';
     for (var i = 0; i < n; i++) {
       var j = (i + 1) % n;
-      var c1 = (segs[i].color || tones[i % tones.length]).toLowerCase();
-      var c2 = (segs[j].color || tones[j % tones.length]).toLowerCase();
+      var c1 = wheelSegColor(segs[i], i).toLowerCase();
+      var c2 = wheelSegColor(segs[j], j).toLowerCase();
       if (c1 === c2) {
         html += '<div class="bb-wheel-line" style="transform:rotate(' + ((i + 1) * step).toFixed(2) + 'deg)" aria-hidden="true"></div>';
       }
@@ -1125,7 +1162,7 @@
     back.className = 'bb-wheel-backdrop';
     back.innerHTML =
       '<div class="bb-wheel" role="dialog" aria-modal="true">' +
-      '<button type="button" class="bb-wheel-x icon-btn" aria-label="' + esc(I.t('close')) + '">' + icon('x', 20) + '</button>' +
+      '<button type="button" class="bb-wheel-x icon-btn b-close-x" aria-label="' + esc(I.t('close')) + '">' + icon('x', 20) + '</button>' +
       '<p class="overline">' + esc(I.t('wheel_fab')) + '</p>' +
       '<h2 class="display-2">' + esc(wheelLang(st, st.title_en, st.title_ar) || I.t('wheel_default_title')) + '</h2>' +
       (wheelLang(st, st.description_en, st.description_ar) ? '<p class="bb-wheel-desc">' + esc(wheelLang(st, st.description_en, st.description_ar)) + '</p>' : '') +
@@ -1153,7 +1190,7 @@
       (st.free_spin_available ? '<div class="bb-wheel-free">' +
         '<b>' + esc(I.t('wheel_free_title')) + '</b>' +
         '<span>' + esc(I.t(st.participated ? 'wheel_free_ready' : 'wheel_free_after')) + '</span></div>' : '') +
-      '<div class="bb-wheel-actions"><button type="button" class="btn btn-primary" id="bb-wheel-go">' + esc(I.t('wheel_spin')) + '</button></div>' +
+      '<div class="bb-wheel-actions"><button type="button" class="btn btn-primary b-spin" id="bb-wheel-go">' + esc(I.t('wheel_spin')) + '</button></div>' +
       '<div class="bb-wheel-result" hidden></div>' +
       '</div>';
     document.body.appendChild(back);
@@ -1199,7 +1236,7 @@
         if (label) lines += '<p class="bb-wheel-prize-label">' + esc(label) + '</p>';
         if (r.coupon_code) {
           lines += '<p class="bb-wheel-coupon"><b>' + esc(r.coupon_code) + '</b>' +
-            '<button type="button" class="btn btn-ghost btn-sm" id="bb-wheel-copy">' + esc(I.t('wheel_copy')) + '</button></p>';
+            '<button type="button" class="btn btn-ghost btn-sm b-wheel-copy" id="bb-wheel-copy">' + esc(I.t('wheel_copy')) + '</button></p>';
         }
         if (r.coupon_expires_at) lines += '<p class="hint">' + esc(I.t('wheel_valid_until', { d: I.fmtDate(r.coupon_expires_at) })) + '</p>';
         var minOrder = r.coupon_min_order_value !== undefined ? r.coupon_min_order_value : r.min_order_value;
@@ -1215,7 +1252,7 @@
         lines = '<h3 class="bb-wheel-won">' + esc(I.t('wheel_already')) + '</h3>' + lines;
       }
       lines += '<p class="hint bb-wheel-anon-note">' + esc(I.t('wheel_anon_note')) + '</p>' +
-        '<div class="bb-wheel-actions"><button type="button" class="btn btn-outline" id="bb-wheel-close2">' + esc(I.t('close')) + '</button></div>';
+        '<div class="bb-wheel-actions"><button type="button" class="btn btn-outline b-wheel-close" id="bb-wheel-close2">' + esc(I.t('close')) + '</button></div>';
       result.innerHTML = lines;
       result.hidden = false;
       go.parentElement.hidden = true;
@@ -1241,7 +1278,7 @@
       var key = wheelErrorKey(message);
       result.innerHTML = '<h3 class="bb-wheel-won">' + esc(I.t(key || 'wheel_error')) + '</h3>' +
         (!key && message ? '<p class="hint">' + esc(message) + '</p>' : '') +
-        '<div class="bb-wheel-actions"><button type="button" class="btn btn-outline" id="bb-wheel-close2">' + esc(I.t('close')) + '</button></div>';
+        '<div class="bb-wheel-actions"><button type="button" class="btn btn-outline b-wheel-close" id="bb-wheel-close2">' + esc(I.t('close')) + '</button></div>';
       result.hidden = false;
       go.disabled = false;
       result.querySelector('#bb-wheel-close2').addEventListener('click', close);
@@ -1294,6 +1331,9 @@
   ---------------------------------------------------------------- */
   function boot(opts) {
     opts = opts || {};
+    /* Run 16: per-page body class -> body.page-<page> background tokens */
+    var pageSlug = (location.pathname.split('/').pop() || 'index.html').replace(/\.html([?#].*)?$/, '').replace(/[^a-z0-9-]/gi, '');
+    document.body.classList.add('page-' + (pageSlug === 'index' || pageSlug === '' ? 'home' : pageSlug));
     renderHeader();
     renderFooter();
     wireGlobal();

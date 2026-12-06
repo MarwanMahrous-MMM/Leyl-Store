@@ -56,7 +56,7 @@
           '<p class="card-stock">' + UI.stockLabel(p) + '</p>',
           '<p class="card-stock">' + UI.stockLabel(p) + '</p>' +
           (p.stock > 0
-            ? '<button type="button" class="btn btn-ghost btn-sm mt-1" data-add-id="' + UI.esc(p.id) + '">' + UI.icon('bag', 14) + I.t('wish_add_cart') + '</button>'
+            ? '<button type="button" class="btn btn-ghost btn-sm b-wish-add-cart" data-add-id="' + UI.esc(p.id) + '">' + UI.icon('bag', 14) + I.t('wish_add_cart') + '</button>'
             : '')
         );
       }).join('');

@@ -257,6 +257,51 @@
       });
   }
 
+  /* ---------- Run 16: website theme (appearance customization) ---------- */
+  /* The ACTIVE published configuration lives in site_settings.theme_config
+     (public read, admin-only write). theme.js applies defaults via CSS
+     fallbacks when this is null/empty, so a missing row or a failed request
+     always degrades to the original Blush Beauty appearance. */
+  function getThemeConfig() {
+    if (MODE === 'demo') return Promise.resolve(DEMO.settings.theme_config || null);
+    return client.from('site_settings').select('theme_config').eq('id', 1).single()
+      .then(function (res) {
+        if (res.error) throw res.error;
+        return (res.data && res.data.theme_config) || null;
+      });
+  }
+  function saveThemeConfig(cfg) {
+    if (MODE === 'demo') {
+      DEMO.settings.theme_config = (cfg && Object.keys(cfg).length) ? cfg : null;
+      return Promise.resolve(DEMO.settings.theme_config);
+    }
+    return client.from('site_settings').update({ theme_config: (cfg && Object.keys(cfg).length) ? cfg : null }).eq('id', 1)
+      .then(function (res) { if (res.error) throw res.error; return cfg; });
+  }
+  /* Optional NAMED presets (theme_presets: admin-only RLS). */
+  function getThemePresets() {
+    if (MODE === 'demo') return Promise.resolve((DEMO.theme_presets || []).slice());
+    return client.from('theme_presets').select('*').order('created_at', { ascending: false })
+      .then(function (res) { if (res.error) throw res.error; return res.data || []; });
+  }
+  function saveThemePreset(name, cfg) {
+    if (MODE === 'demo') {
+      var p = { id: 'preset-' + Date.now(), name: name, config: cfg, created_at: new Date().toISOString() };
+      DEMO.theme_presets = [p].concat(DEMO.theme_presets || []);
+      return Promise.resolve(p);
+    }
+    return client.from('theme_presets').insert({ name: name, config: cfg }).select().single()
+      .then(function (res) { if (res.error) throw res.error; return res.data; });
+  }
+  function deleteThemePreset(id) {
+    if (MODE === 'demo') {
+      DEMO.theme_presets = (DEMO.theme_presets || []).filter(function (p) { return p.id !== id; });
+      return Promise.resolve(true);
+    }
+    return client.from('theme_presets').delete().eq('id', id)
+      .then(function (res) { if (res.error) throw res.error; return true; });
+  }
+
   function getBanners() {
     if (MODE === 'demo') {
       return Promise.resolve(DEMO.banners.filter(function (b) { return b.is_active; }));
@@ -1453,6 +1498,11 @@
     submitDepositProof: submitDepositProof,
     submitRemainingProof: submitRemainingProof,
     getHomepage: getHomepage,
+    getThemeConfig: getThemeConfig,
+    saveThemeConfig: saveThemeConfig,
+    getThemePresets: getThemePresets,
+    saveThemePreset: saveThemePreset,
+    deleteThemePreset: deleteThemePreset,
     getBanners: getBanners,
     getCategories: getCategories,
     getProducts: getProducts,

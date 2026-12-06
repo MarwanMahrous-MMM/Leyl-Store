@@ -164,7 +164,7 @@
           '<div class="banner-content">' +
           (sub ? '<p class="overline">' + UI.esc(sub) + '</p>' : '') +
           '<h2 class="display-2">' + UI.esc(title) + '</h2>' +
-          '<a class="btn btn-outline btn-sm mt-2" href="' + UI.esc(link) + '">' + I.t('banner_cta') + '</a>' +
+          '<a class="btn btn-outline btn-sm b-shop-now mt-2" href="' + UI.esc(link) + '">' + I.t('banner_cta') + '</a>' +
           '</div></div>';
       }).join('');
     }).catch(function () { hide('section-banner'); });

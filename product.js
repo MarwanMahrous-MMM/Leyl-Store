@@ -43,7 +43,7 @@
     root.innerHTML = '<div class="pdp-notfound" style="text-align:center;padding:64px 16px">' +
       '<h1 class="pdp-name" style="margin-bottom:8px">' + UI.esc(I.t('pdp_not_found_title')) + '</h1>' +
       '<p style="color:var(--ink-2);margin-bottom:20px">' + UI.esc(I.t('pdp_not_found_text')) + '</p>' +
-      '<a class="btn btn-primary" href="shop.html">' + UI.esc(I.t('continue_shopping')) + '</a>' +
+      '<a class="btn btn-primary b-continue-filled" href="shop.html">' + UI.esc(I.t('continue_shopping')) + '</a>' +
       '</div>';
     document.title = 'Blush Beauty';
   }
@@ -281,10 +281,10 @@
       shadeSectionHtml() +
       '<div class="pdp-actions">' +
       (purchasable ? UI.qtyStepperHtml(qty, max, 'pdp') : '') +
-      '<button type="button" class="btn btn-primary" id="pdp-add"' + (purchasable ? '' : ' disabled') + '>' + UI.icon('bag', 16) + I.t('add_to_cart') + '</button>' +
-      '<button type="button" class="btn btn-ghost" id="pdp-wish">' + UI.icon(wished ? 'heartFill' : 'heart', 16) +
+      '<button type="button" class="btn btn-primary b-add-cart" id="pdp-add"' + (purchasable ? '' : ' disabled') + '>' + UI.icon('bag', 16) + I.t('add_to_cart') + '</button>' +
+      '<button type="button" class="btn btn-ghost b-pdp-wish" id="pdp-wish">' + UI.icon(wished ? 'heartFill' : 'heart', 16) +
       '<span id="pdp-wish-label">' + (wished ? I.t('pdp_in_wish') : I.t('pdp_add_wish')) + '</span></button>' +
-      '<button type="button" class="btn btn-ghost" id="pdp-share" data-share-id="' + UI.esc(p.id) + '">' + UI.icon('share', 16) +
+      '<button type="button" class="btn btn-ghost b-pdp-share" id="pdp-share" data-share-id="' + UI.esc(p.id) + '">' + UI.icon('share', 16) +
       '<span>' + I.t('share_product') + '</span></button>' +
       '</div>' +
       '<div class="pdp-desc">' + UI.esc(DB.locDesc(p)) + '</div>' +
@@ -304,7 +304,7 @@
     sticky.id = 'pdp-sticky';
     sticky.innerHTML =
       '<span class="sticky-price">' + UI.money(displayPrice()) + '</span>' +
-      '<button type="button" class="btn btn-primary" id="pdp-add-sticky"' + (purchasable ? '' : ' disabled') + '>' + I.t('add_to_cart') + '</button>';
+      '<button type="button" class="btn btn-primary b-add-cart" id="pdp-add-sticky"' + (purchasable ? '' : ' disabled') + '>' + I.t('add_to_cart') + '</button>';
     document.body.appendChild(sticky);
 
     wireGallery();

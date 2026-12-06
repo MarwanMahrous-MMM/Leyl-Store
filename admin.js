@@ -18,7 +18,12 @@
     preview: DB.mode === 'demo',
     session: null,
     isAdmin: false,
-    section: 'overview'
+    section: 'overview',
+    /* Run 16: theme draft/preview state (sparse override map) */
+    themeDraft: null,
+    themeActive: null,
+    themeGroup: 'nav',
+    themeQuery: ''
   };
 
   /* Shared caches (refetched after mutations) */
@@ -332,10 +337,10 @@
       '<input class="input is-ltr" id="a-email" type="email" autocomplete="email"></div>' +
       '<div class="field"><label for="a-password">' + I.t('ad_password') + '</label>' +
       '<input class="input is-ltr" id="a-password" type="password" autocomplete="current-password"></div>' +
-      '<button type="submit" class="btn btn-primary btn-block" id="login-btn">' + I.t('ad_sign_in') + '</button>' +
+      '<button type="submit" class="btn btn-primary btn-block b-login" id="login-btn">' + I.t('ad_sign_in') + '</button>' +
       '</form>' +
       '<p class="adm-login-note">' + I.t('ad_login_hint') + '</p>' +
-      (state.preview ? '<button type="button" class="btn btn-ghost btn-block mt-2" id="login-preview">' + I.t('ad_preview') + '</button>' : '') +
+      (state.preview ? '<button type="button" class="btn btn-ghost btn-block mt-2 b-preview" id="login-preview">' + I.t('ad_preview') + '</button>' : '') +
       '</div></div>';
 
     q('#login-form').addEventListener('submit', function (e) {
@@ -374,7 +379,7 @@
     app.innerHTML =
       '<div class="adm-login-wrap"><div class="adm-login-card">' +
       '<div class="adm-login-error">' + UI.icon('alert', 16) + '<span>' + I.t('ad_not_admin') + '</span></div>' +
-      '<button type="button" class="btn btn-outline btn-block" id="logout-btn">' + I.t('ad_logout') + '</button>' +
+      '<button type="button" class="btn btn-outline btn-block b-logout" id="logout-btn">' + I.t('ad_logout') + '</button>' +
       '</div></div>';
     q('#logout-btn').addEventListener('click', function () {
       DB.admin.signOut().then(function () { window.location.reload(); });
@@ -398,6 +403,7 @@
     { key: 'wheel-analytics', icon: 'calendar', label: 'ad_wa_title' },
     { key: 'inventory-valuation', icon: 'bag', label: 'ad_val_title' },
     { key: 'gross-profit', icon: 'chart', label: 'ad_gp_title' },
+    { key: 'appearance', icon: 'palette', label: 'ad_appearance' },
     { key: 'settings', icon: 'sliders', label: 'ad_settings' },
     { key: 'demo', icon: 'alert', label: 'ad_demo' }
   ];
@@ -412,7 +418,7 @@
     { label: 'ad_group_content', keys: ['home-categories', 'popup'] },
     { label: 'ad_group_marketing', keys: ['wheel', 'wheel-analytics'] },
     { label: 'ad_group_business', keys: ['inventory-valuation', 'gross-profit'] },
-    { label: 'ad_group_system', keys: ['settings', 'demo'] }
+    { label: 'ad_group_system', keys: ['appearance', 'settings', 'demo'] }
   ];
 
   function buildShell() {
@@ -498,6 +504,435 @@
     renderSection(key, host);
   }
 
+
+  /* ============================================================
+     Appearance / Theme Customization (Run 16)
+     Schema-driven, live-previewed, publish-when-ready. The draft is
+     a SPARSE override map { token: value }; an empty draft IS the
+     original Blush Beauty theme. Saved named presets are optional.
+  ============================================================ */
+  var THEME_GROUPS = (window.BB_THEME && window.BB_THEME.SCHEMA.groups) || [];
+  var THEME_BUTTONS = (window.BB_THEME && window.BB_THEME.SCHEMA.buttons) || [];
+  var THEME_STATES = (window.BB_THEME && window.BB_THEME.SCHEMA.states) || [];
+  var THEME_STATE_LABELS = (window.BB_THEME && window.BB_THEME.SCHEMA.state_labels) || {};
+  var THEME_RESOLVED = (window.BB_THEME && window.BB_THEME.SCHEMA.resolved_buttons) || {};
+  var THEME_BTN_GROUP_ORDER = ['nav', 'buttons', 'typo', 'surfaces', 'footer', 'home', 'shop', 'forms', 'wheel', 'admin', 'mobile'];
+
+  function themeNormalizeHex(v) {
+    v = String(v || '').trim();
+    if (!v) return '';
+    if (v[0] !== '#') v = '#' + v;
+    var hex = v.slice(1);
+    if (/^[0-9a-fA-F]{3}$/.test(hex)) {
+      hex = hex.split('').map(function (h) { return h + h; }).join('');
+      v = '#' + hex;
+    }
+    return /^[#][0-9a-fA-F]{6}$/.test(v) ? v.toLowerCase() : null;
+  }
+  function themeResolve(token) {
+    var d = state.themeDraft || {};
+    if (d[token]) return d[token];
+    if (window.BB_THEME) return window.BB_THEME.resolveValue(d, token);
+    return null;
+  }
+  function themeBtnResolve(key, st) {
+    var d = state.themeDraft || {};
+    var t = 'btn-' + key + '-' + st;
+    if (d[t]) return d[t];
+    var b = THEME_RESOLVED[key] || {};
+    return b[st] || null;
+  }
+  function themeIsDefault(token) {
+    var d = state.themeDraft || {};
+    return !d[token] || String(d[token]).toLowerCase() === String((window.BB_THEME && window.BB_THEME.DEFAULTS[token]) || '').toLowerCase();
+  }
+  function themeDraftDirty() {
+    return JSON.stringify(state.themeDraft || {}) !== JSON.stringify(state.themeActive || {});
+  }
+
+  function renderAppearance(host) {
+    if (!window.BB_THEME) {
+      host.innerHTML = '<div class="adm-card"><p class="hint">theme.js missing — appearance customization unavailable.</p></div>';
+      return;
+    }
+    if (state.themeDraft === null) state.themeDraft = Object.assign({}, state.themeActive || {});
+    if (!state.themeGroup) state.themeGroup = 'nav';
+
+    /* 'buttons' is a schema-external group (the BUTTONS list) — the tab
+       label falls back to the dictionary when the group is not in GROUPS. */
+    var tabs = THEME_BTN_GROUP_ORDER.map(function (k) {
+      var g = THEME_GROUPS.filter(function (x) { return x.key === k; })[0];
+      var lbl = g ? (I.lang === 'ar' ? (g.label_ar || g.label) : g.label) : I.t('ad_theme_buttons_title');
+      return '<button type="button" class="chip th-tab' + (state.themeGroup === k ? ' active' : '') + '" data-th-group="' + k + '">' +
+        UI.esc(lbl) + '</button>';
+    }).join('');
+
+    host.innerHTML =
+      '<div class="adm-card">' +
+      '<div class="flex-between mb-2" style="flex-wrap:wrap;gap:10px">' +
+      '<h2 style="margin:0">' + I.t('ad_theme_title') + '</h2>' +
+      '<div class="th-actions">' +
+      '<span class="pill ' + (themeDraftDirty() ? 'pill-warn' : 'pill-ok') + '" id="th-dirty-pill">' +
+      (themeDraftDirty() ? I.t('ad_theme_unsaved') : I.t('ad_theme_saved_state')) + '</span>' +
+      '<button type="button" class="btn btn-primary btn-sm" id="th-publish">' + (themeDraftDirty() ? I.t('ad_theme_publish') : I.t('ad_theme_saved_state')) + '</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="th-discard">' + I.t('ad_theme_discard') + '</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="th-save-preset">' + I.t('ad_theme_save_as') + '</button>' +
+      '<button type="button" class="btn btn-outline btn-sm" id="th-default">' + I.t('ad_theme_default') + '</button>' +
+      '</div></div>' +
+      '<p class="hint mb-2">' + I.t('ad_theme_hint') + '</p>' +
+      '<div class="th-search-row">' +
+      '<input class="input" id="th-search" type="search" placeholder="' + I.t('ad_theme_search') + '" value="' + UI.esc(state.themeQuery || '') + '">' +
+      '<span class="hint" id="th-contrast-summary"></span>' +
+      '</div>' +
+      '<div class="chips-row th-tabs">' + tabs + '</div>' +
+      '<p class="hint" style="margin-top:8px">' + I.t('ad_theme_wheel_note') + '</p>' +
+      '</div>' +
+      '<div class="adm-two-col">' +
+      '<div id="th-controls"></div>' +
+      '<div class="adm-card th-preview-card"><h2>' + I.t('ad_theme_preview') + '</h2>' +
+      '<div class="th-preview-bar">' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-th-view="desktop">' + I.t('ad_theme_view_desktop') + '</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" data-th-view="mobile">' + I.t('ad_theme_view_mobile') + '</button>' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="th-preview-reload">' + I.t('ad_theme_preview_reload') + '</button>' +
+      '</div>' +
+      '<div class="th-frame-wrap" data-view="desktop"><iframe id="th-frame" title="' + I.t('ad_theme_preview') + '" src="index.html?bb_preview=1"></iframe></div>' +
+      '</div></div>' +
+      '<div class="adm-card" id="th-presets"><h2>' + I.t('ad_theme_presets_title') + '</h2>' +
+      '<p class="hint mb-2">' + I.t('ad_theme_presets_hint') + '</p>' +
+      '<div class="th-preset-save"><input class="input" id="th-preset-name" style="max-width:260px" placeholder="' + I.t('ad_theme_preset_name') + '">' +
+      '<button type="button" class="btn btn-primary btn-sm b-save" id="th-preset-save">' + I.t('ad_theme_preset_save') + '</button></div>' +
+      '<div id="th-preset-list" class="mt-2"></div></div>';
+
+    q('#th-search').addEventListener('input', function () {
+      state.themeQuery = this.value;
+      drawControls();
+    });
+    qa('[data-th-group]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        state.themeGroup = b.dataset.thGroup;
+        qa('[data-th-group]').forEach(function (x) { x.classList.toggle('active', x === b); });
+        drawControls();
+      });
+    });
+    q('#th-publish').addEventListener('click', publishTheme);
+    q('#th-discard').addEventListener('click', function () {
+      state.themeDraft = Object.assign({}, state.themeActive || {});
+      window.BB_THEME.apply(state.themeDraft);
+      pushDraftToFrame();
+      renderAppearance(host);
+      UI.toast(I.t('ad_theme_discarded'), 'info');
+    });
+    q('#th-default').addEventListener('click', function () {
+      UI.confirm({
+        title: I.t('ad_theme_default_title'), text: I.t('ad_theme_default_msg'),
+        okLabel: I.t('ad_theme_default_ok'), cancelLabel: I.t('ad_cancel')
+      }).then(function (ok) {
+        if (!ok) return;
+        state.themeDraft = {}; /* empty draft == original theme */
+        window.BB_THEME.apply({});
+        pushDraftToFrame();
+        renderAppearance(host);
+        UI.toast(I.t('ad_theme_default_preview_note'), 'info');
+      });
+    });
+    q('#th-save-preset').addEventListener('click', function () {
+      /* reuse the presets card input; scroll to it */
+      var inp = q('#th-preset-name');
+      if (inp) { inp.focus(); inp.scrollIntoView({ behavior: 'smooth', block: 'center' }); }
+    });
+    q('#th-preset-save').addEventListener('click', function () {
+      var name = (q('#th-preset-name').value || '').trim();
+      if (!name) { UI.toast(I.t('ad_theme_preset_needs_name'), 'error'); return; }
+      DB.saveThemePreset(name, Object.assign({}, state.themeDraft)).then(function () {
+        q('#th-preset-name').value = '';
+        UI.toast(I.t('ad_theme_preset_saved'), 'info');
+        loadPresets();
+      }).catch(function (e) { UI.toast(I.t('ad_theme_preset_fail') + ' ' + (e.message || ''), 'error'); });
+    });
+    qa('[data-th-view]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        q('.th-frame-wrap').dataset.view = b.dataset.thView;
+        qa('[data-th-view]').forEach(function (x) { x.classList.toggle('b-save', false); x.classList.toggle('btn-primary', x === b); x.classList.toggle('btn-ghost', x !== b); });
+      });
+    });
+    q('#th-preview-reload').addEventListener('click', function () {
+      var fr = q('#th-frame');
+      fr.src = fr.src; /* reload; load handler re-pushes the draft */
+    });
+    q('#th-frame').addEventListener('load', pushDraftToFrame);
+    pushDraftToFrame();
+    drawControls();
+    loadPresets();
+    updateContrastSummary();
+    if (themeDraftDirty()) warnUnsavedOnce();
+  }
+
+  function pushDraftToFrame() {
+    var fr = q('#th-frame');
+    if (!fr || !fr.contentWindow) return;
+    try { fr.contentWindow.postMessage({ __bbThemeDraft: state.themeDraft || {} }, '*'); } catch (e) { /* cross-origin guard */ }
+  }
+
+  function drawControls() {
+    var host = q('#th-controls');
+    if (!host) return;
+    var query = (state.themeQuery || '').toLowerCase();
+    var g = state.themeGroup;
+    var out = '';
+    if (g === 'buttons') {
+      var cards = THEME_BUTTONS.filter(function (b) {
+        if (!query) return true;
+        return (b.name + ' ' + b.name_ar + ' ' + b.key).toLowerCase().indexOf(query) !== -1;
+      });
+      out = cards.length ? cards.map(function (b) {
+        var prev =
+          '<div class="th-btn-prev">' +
+          '<span class="btn btn-primary" style="background:' + themeBtnResolve(b.key, 'bg') + ';color:' + themeBtnResolve(b.key, 'text') + ';border-color:' + themeBtnResolve(b.key, 'border') + '">' + UI.esc(b.name) + '</span>' +
+          '<span class="btn btn-primary" style="background:' + themeBtnResolve(b.key, 'hover-bg') + ';color:' + themeBtnResolve(b.key, 'hover-text') + ';border-color:' + themeBtnResolve(b.key, 'hover-border') + '">' + UI.esc(THEME_STATE_LABELS['hover-bg'][0]) + '</span>' +
+          '<span class="btn btn-primary" style="background:' + themeBtnResolve(b.key, 'active-bg') + ';color:' + themeBtnResolve(b.key, 'active-text') + ';border-color:' + themeBtnResolve(b.key, 'active-border') + '">' + UI.esc(THEME_STATE_LABELS['active-bg'][0]) + '</span>' +
+          '<span class="btn btn-primary" style="background:' + themeBtnResolve(b.key, 'bg') + ';color:' + themeBtnResolve(b.key, 'text') + ';outline:2px solid ' + themeBtnResolve(b.key, 'focus') + ';outline-offset:2px">' + UI.esc(THEME_STATE_LABELS['focus'][0]) + '</span>' +
+          '<span class="btn btn-primary" style="background:' + themeBtnResolve(b.key, 'dis-bg') + ';color:' + themeBtnResolve(b.key, 'dis-text') + ';border-color:' + themeBtnResolve(b.key, 'dis-border') + ';opacity:.55">' + UI.esc(THEME_STATE_LABELS['dis-bg'][0]) + '</span>' +
+          '</div>';
+        var states = THEME_STATES.map(function (st) {
+          var v = themeBtnResolve(b.key, st);
+          var tok = 'btn-' + b.key + '-' + st;
+          var lbl = THEME_STATE_LABELS[st] || [st, st];
+          return thControl(tok, (I.lang === 'ar' ? lbl[1] : lbl[0]), v, true);
+        }).join('');
+        return '<div class="adm-card th-btn-card" data-card="' + b.key + '"><div class="flex-between"><h3 class="th-btn-name">' + UI.esc(I.lang === 'ar' ? b.name_ar : b.name) + '</h3>' +
+          '<span class="hint">' + UI.esc(b.sites || '') + '</span></div>' + prev +
+          '<div class="th-grid">' + states + '</div></div>';
+      }).join('') : '<p class="hint">' + I.t('ad_theme_no_match') + '</p>';
+      host.innerHTML = '<div class="adm-card"><h2>' + I.t('ad_theme_buttons_title') + '</h2><p class="hint mb-2">' + I.t('ad_theme_buttons_hint') + '</p></div>' + out;
+    } else {
+      var grp = THEME_GROUPS.filter(function (x) { return x.key === g; })[0];
+      var items = grp ? grp.items.filter(function (it) {
+        if (!query) return true;
+        return (it.label + ' ' + it.label_ar + ' ' + it.token).toLowerCase().indexOf(query) !== -1;
+      }) : [];
+      out = items.length ? '<div class="adm-card"><h2>' + UI.esc(I.lang === 'ar' ? grp.label_ar : grp.label) + '</h2><div class="th-grid">' +
+        items.map(function (it) {
+          return thControl(it.token, (I.lang === 'ar' ? it.label_ar : it.label), themeResolve(it.token), false, it);
+        }).join('') + '</div></div>' : '<p class="hint">' + I.t('ad_theme_no_match') + '</p>';
+      host.innerHTML = out;
+    }
+    wireControls();
+    updateContrastSummary();
+  }
+
+  function thControl(token, label, value, isBtn, it) {
+    var isDefault = isBtn ? false : themeIsDefault(token);
+    var hex = themeNormalizeHex(value) || '#000000';
+    var warn = themeContrastWarn(token, it);
+    return '<div class="th-control' + (warn ? ' th-warn' : '') + '" data-token="' + token + '">' +
+      '<div class="th-ctl-head"><label class="th-ctl-label" title="' + UI.esc(token) + '">' + UI.esc(label) + '</label>' +
+      '<span class="th-reset' + (isDefault ? ' th-hidden' : '') + '" data-th-reset="' + token + '" title="' + I.t('ad_theme_reset_one') + '">&#8635;</span></div>' +
+      '<div class="th-ctl-row">' +
+      '<input type="color" class="th-color" data-th-input="' + token + '" value="' + hex + '" aria-label="' + UI.esc(label) + '">' +
+      '<input class="input th-hex" data-th-hex="' + token + '" value="' + UI.esc(value || '') + '" spellcheck="false" aria-label="' + UI.esc(label) + ' HEX">' +
+      '</div>' +
+      (warn ? '<p class="th-warn-msg">' + UI.esc(warn) + '</p>' : '') +
+      '</div>';
+  }
+
+  function wireControls() {
+    qa('#th-controls [data-th-input]').forEach(function (inp) {
+      inp.addEventListener('input', function () {
+        var token = inp.dataset.thInput;
+        setDraft(token, inp.value, inp);
+      });
+    });
+    qa('#th-controls [data-th-hex]').forEach(function (inp) {
+      inp.addEventListener('change', function () {
+        var token = inp.dataset.thHex;
+        var v = themeNormalizeHex(inp.value);
+        if (!v && inp.value.trim() && !/^transparent$/i.test(inp.value.trim())) {
+          inp.classList.add('invalid'); return;
+        }
+        inp.classList.remove('invalid');
+        setDraft(token, v || (inp.value.trim().toLowerCase() === 'transparent' ? 'transparent' : null), inp);
+      });
+    });
+    qa('[data-th-reset]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var token = btn.dataset.thReset;
+        delete state.themeDraft[token];
+        window.BB_THEME.apply(state.themeDraft);
+        pushDraftToFrame();
+        refreshAfterEdit();
+      });
+    });
+  }
+
+  function setDraft(token, value, sourceInput) {
+    if (value === null || value === undefined || value === '' ||
+        String(value).toLowerCase() === String((window.BB_THEME.DEFAULTS[token] || '')).toLowerCase()) {
+      delete state.themeDraft[token];
+    } else {
+      state.themeDraft[token] = value;
+    }
+    window.BB_THEME.apply(state.themeDraft);
+    pushDraftToFrame();
+    refreshAfterEdit(sourceInput);
+  }
+
+  function refreshAfterEdit(keepFocusInput) {
+    var active = document.activeElement;
+    var activeToken = active && (active.dataset.thInput || active.dataset.thHex);
+    drawControls();
+    if (keepFocusInput && activeToken) {
+      var again = document.querySelector('[data-th-input="' + activeToken + '"],[data-th-hex="' + activeToken + '"]');
+      if (again) { again.focus(); if (again.setSelectionRange && again.type === 'text') { try { again.setSelectionRange(again.value.length, again.value.length); } catch (e) {} } }
+    }
+    syncToolbarState();
+  }
+
+  function syncToolbarState() {
+    var pill = q('#th-dirty-pill');
+    var pub = q('#th-publish');
+    if (!pill || !pub) return;
+    var dirty = themeDraftDirty();
+    pill.className = 'pill ' + (dirty ? 'pill-warn' : 'pill-ok');
+    pill.textContent = dirty ? I.t('ad_theme_unsaved') : I.t('ad_theme_saved_state');
+    pub.textContent = dirty ? I.t('ad_theme_publish') : I.t('ad_theme_saved_state');
+  }
+
+  /* ---------- contrast validation (non-blocking warnings) ---------- */
+  var THEME_CONTRAST_PAIRS = [
+    ['navbar-text', 'navbar-bg'], ['navbar-logo', 'navbar-bg'], ['navbar-active-underline', 'navbar-bg'],
+    ['body-text', 'page-bg'], ['heading-color', 'page-bg'],
+    ['footer-text', 'footer-bg'], ['footer-link', 'footer-bg'],
+    ['drawer-link', 'drawer-bg'], ['drawer-active-text', 'drawer-bg'],
+    ['wheel-label-text', 'wheel-palette-1'], ['price-color', 'product-card-bg']
+  ];
+  function themeContrastWarn(token, it) {
+    var pairs = [];
+    var m = /^btn-([a-z0-9-]+)-(text|hover-text|active-text|dis-text|icon)$/.exec(token);
+    if (m) {
+      var key = m[1];
+      var bgst = { 'text': 'bg', 'hover-text': 'hover-bg', 'active-text': 'active-bg', 'dis-text': 'dis-bg', 'icon': 'bg' }[m[2]];
+      pairs.push([themeBtnResolve(key, m[2]), themeBtnResolve(key, bgst)]);
+    } else if (it) {
+      THEME_CONTRAST_PAIRS.forEach(function (p) {
+        if (p[0] === it.token) pairs.push([themeResolve(p[0]), themeResolve(p[1])]);
+        if (p[1] === it.token) pairs.push([themeResolve(p[0]), themeResolve(p[1])]);
+      });
+    }
+    for (var i = 0; i < pairs.length; i++) {
+      var r = window.BB_THEME.contrast(pairs[i][0], pairs[i][1]);
+      if (r !== null && r < 3) {
+        return I.t('ad_theme_low_contrast', { r: r.toFixed(2) });
+      }
+    }
+    return null;
+  }
+  function updateContrastSummary() {
+    var el = q('#th-contrast-summary');
+    if (!el) return;
+    var warnings = 0;
+    var d = state.themeDraft || {};
+    var checked = {};
+    Object.keys(d).forEach(function (t) {
+      if (checked[t]) return;
+      if (themeContrastWarn(t, findSchemaItem(t))) { warnings++; }
+      checked[t] = true;
+    });
+    el.textContent = warnings ? I.t('ad_theme_contrast_count', { n: warnings }) : I.t('ad_theme_contrast_ok');
+  }
+  function findSchemaItem(token) {
+    var hit = null;
+    THEME_GROUPS.forEach(function (g) {
+      g.items.forEach(function (it) { if (it.token === token) hit = it; });
+    });
+    if (hit) return hit;
+    var m = /^btn-([a-z0-9-]+)-/.exec(token);
+    if (m) return { token: token };
+    return null;
+  }
+
+  function publishTheme() {
+    var btn = q('#th-publish');
+    btn.disabled = true;
+    DB.saveThemeConfig(Object.assign({}, state.themeDraft)).then(function () {
+      state.themeActive = Object.assign({}, state.themeDraft);
+      window.BB_THEME.cacheActive(state.themeActive);
+      window.BB_THEME_ACTIVE = state.themeActive;
+      /* re-apply on THIS page too: the dashboard is an SPA — without this,
+         tokens removed by the publish would linger until the next reload */
+      window.BB_THEME.apply(state.themeActive);
+      btn.disabled = false;
+      syncToolbarState();
+      drawControls();
+      UI.toast(I.t('ad_theme_published'), 'info');
+    }).catch(function (e) {
+      btn.disabled = false;
+      UI.toast(I.t('ad_theme_publish_fail') + ' ' + (e && e.message ? e.message : ''), 'error');
+    });
+  }
+
+  function loadPresets() {
+    DB.getThemePresets().then(function (list) {
+      var host = q('#th-preset-list');
+      if (!host) return;
+      if (!list.length) { host.innerHTML = '<p class="hint">' + I.t('ad_theme_no_presets') + '</p>'; return; }
+      host.innerHTML = list.map(function (p) {
+        return '<div class="th-preset"><span class="th-preset-name">' + UI.esc(p.name) + '</span>' +
+          '<span class="hint">' + UI.esc(Object.keys(p.config || {}).length + ' ' + I.t('ad_theme_preset_tokens')) + '</span>' +
+          '<span class="th-preset-actions">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-preset-apply="' + p.id + '">' + I.t('ad_theme_preset_apply') + '</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-preset-del="' + p.id + '">' + I.t('ad_delete') + '</button>' +
+          '</span></div>';
+      }).join('');
+      qa('[data-preset-apply]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var p = list.filter(function (x) { return x.id === b.dataset.presetApply; })[0];
+          if (!p) return;
+          state.themeDraft = Object.assign({}, p.config || {});
+          window.BB_THEME.apply(state.themeDraft);
+          pushDraftToFrame();
+          drawControls();
+          syncToolbarState();
+          UI.toast(I.t('ad_theme_preset_applied'), 'info');
+        });
+      });
+      qa('[data-preset-del]').forEach(function (b) {
+        b.addEventListener('click', function () {
+          var p = list.filter(function (x) { return x.id === b.dataset.presetDel; })[0];
+          UI.confirm({
+            title: I.t('ad_theme_preset_del_title'), text: I.t('ad_theme_preset_del_msg', { n: p ? p.name : '' }),
+            okLabel: I.t('ad_delete'), danger: true
+          }).then(function (ok) {
+            if (!ok) return;
+            DB.deleteThemePreset(b.dataset.presetDel).then(loadPresets)
+              .catch(function (e) { UI.toast(I.t('ad_theme_preset_fail') + ' ' + (e.message || ''), 'error'); });
+          });
+        });
+      });
+    }).catch(function () {
+      var host = q('#th-preset-list');
+      if (host) host.innerHTML = '<p class="hint">' + I.t('ad_theme_no_presets') + '</p>';
+    });
+  }
+
+  var themeUnsavedWarned = false;
+  function warnUnsavedOnce() {
+    if (themeUnsavedWarned) return;
+    themeUnsavedWarned = true;
+    window.addEventListener('beforeunload', function (e) {
+      if (!themeDraftDirty()) return;
+      e.preventDefault();
+      e.returnValue = '';
+    });
+    window.addEventListener('lang:change', function () {
+      /* re-render the appearance section with the new language if open */
+      var host = q('#th-controls');
+      if (host && host.isConnected) {
+        drawControls();
+      }
+    });
+  }
+
+
   function renderSection(key, host) {
     var fns = {
       overview: renderOverview,
@@ -513,6 +948,7 @@
       'wheel-analytics': renderWheelAnalytics,
       'inventory-valuation': renderInventoryValuation,
       'gross-profit': renderGrossProfit,
+      appearance: renderAppearance,
       settings: renderSettings,
       demo: renderDemo
     };
@@ -526,13 +962,13 @@
     host.innerHTML =
       '<div class="adm-card"><div class="adm-toolbar" style="margin-bottom:0">' +
       '<span class="overline">' + I.t('ad_period') + '</span>' +
-      '<button type="button" class="btn btn-sm btn-ghost" data-period="today">' + I.t('ad_period_today') + '</button>' +
-      '<button type="button" class="btn btn-sm btn-ghost" data-period="7">' + I.t('ad_period_7') + '</button>' +
-      '<button type="button" class="btn btn-sm btn-ghost" data-period="30">' + I.t('ad_period_30') + '</button>' +
-      '<button type="button" class="btn btn-sm btn-ghost" data-period="custom">' + I.t('ad_period_custom') + '</button>' +
+      '<button type="button" class="btn btn-sm btn-ghost b-period" data-period="today">' + I.t('ad_period_today') + '</button>' +
+      '<button type="button" class="btn btn-sm btn-ghost b-period" data-period="7">' + I.t('ad_period_7') + '</button>' +
+      '<button type="button" class="btn btn-sm btn-ghost b-period" data-period="30">' + I.t('ad_period_30') + '</button>' +
+      '<button type="button" class="btn btn-sm btn-ghost b-period" data-period="custom">' + I.t('ad_period_custom') + '</button>' +
       '<input class="input" type="date" id="ov-from" aria-label="' + I.t('ad_from') + '">' +
       '<input class="input" type="date" id="ov-to" aria-label="' + I.t('ad_to') + '">' +
-      '<button type="button" class="btn btn-sm btn-primary" id="ov-apply">' + I.t('ad_apply') + '</button>' +
+      '<button type="button" class="btn btn-sm btn-primary b-save" id="ov-apply">' + I.t('ad_apply') + '</button>' +
       '</div></div>' +
       '<div id="ov-metrics"></div>' +
       '<div class="adm-two-col" id="ov-lists"></div>';
@@ -613,7 +1049,7 @@
               '<td>' + esc(o.full_name) + '<div class="t-sub num">' + esc(o.phone) + '</div></td>' +
               '<td>' + statusPill(o.status) + '</td>' +
               '<td class="num-cell">' + money(o.total) + '</td>' +
-              '<td><div class="row-actions"><button type="button" class="icon-sm" data-open-order="' + esc(o.id) + '" aria-label="' + I.t('ad_order_details') + '">' + UI.icon('eye', 15) + '</button></div></td></tr>';
+              '<td><div class="row-actions"><button type="button" class="icon-sm b-row-view" data-open-order="' + esc(o.id) + '" aria-label="' + I.t('ad_order_details') + '">' + UI.icon('eye', 15) + '</button></div></td></tr>';
           }).join('') : emptyRow(5)) +
           '</tbody></table></div></div>';
 
@@ -648,7 +1084,7 @@
       '<option value="out">' + I.t('ad_f_out') + '</option>' +
       '</select>' +
       '<span class="spacer"></span>' +
-      '<button type="button" class="btn btn-primary" id="p-add">' + UI.icon('plus', 15) + I.t('ad_add_product') + '</button>' +
+      '<button type="button" class="btn btn-primary" class="b-add-new" class="b-add-new" class="b-add-new" id="p-add">' + UI.icon('plus', 15) + I.t('ad_add_product') + '</button>' +
       '</div>' +
       '<div id="p-table"></div>';
 
@@ -709,8 +1145,8 @@
               (p.is_bestseller ? ' ' + pill(I.t('ad_is_bestseller'), 'pill-info') : '') +
               (p.is_flash_sale ? ' ' + pill(I.t('ad_flash_short'), 'pill-info') : '') + '</td>' +
               '<td><div class="row-actions">' +
-              '<button type="button" class="icon-sm" data-edit="' + esc(p.id) + '" aria-label="' + I.t('ad_edit') + '">' + UI.icon('edit', 15) + '</button>' +
-              '<button type="button" class="icon-sm" data-del="' + esc(p.id) + '" aria-label="' + I.t('ad_delete') + '">' + UI.icon('trash', 15) + '</button>' +
+              '<button type="button" class="icon-sm b-row-edit" data-edit="' + esc(p.id) + '" aria-label="' + I.t('ad_edit') + '">' + UI.icon('edit', 15) + '</button>' +
+              '<button type="button" class="icon-sm b-row-delete" data-del="' + esc(p.id) + '" aria-label="' + I.t('ad_delete') + '">' + UI.icon('trash', 15) + '</button>' +
               '</div></td></tr>';
           }).join('') : emptyRow(8)) +
           '</tbody></table></div>' +
@@ -955,10 +1391,10 @@
         '<p class="hint">' + I.t('ad_shade_pricing_hint') + '</p>' +
         '<p class="hint">' + I.t('ad_shades_hint') + '</p>' +
         '<div id="shade-list" class="mt-1"></div>' +
-        '<button type="button" class="btn btn-ghost btn-sm mt-1" id="shade-add">' + UI.icon('plus', 14) + I.t('ad_add_shade') + '</button>' +
+        '<button type="button" class="btn btn-ghost btn-sm mt-1" class="b-add-new" class="b-add-new" class="b-add-new" id="shade-add">' + UI.icon('plus', 14) + I.t('ad_add_shade') + '</button>' +
         '<div class="adm-modal-footer">' +
-        '<button type="button" class="btn btn-ghost" data-close-x>' + I.t('ad_cancel') + '</button>' +
-        '<button type="button" class="btn btn-primary" id="p-save">' + I.t('ad_save') + '</button>' +
+        '<button type="button" class="btn btn-ghost b-cancel" data-close-x>' + I.t('ad_cancel') + '</button>' +
+        '<button type="button" class="btn btn-primary b-save" id="p-save">' + I.t('ad_save') + '</button>' +
         '</div>', true);
 
       fillSubs(q('#f-cat').value);
@@ -996,13 +1432,13 @@
             '<div class="box"><img src="' + esc(im.url) + '" alt=""></div>' +
             (idx === 0 ? '<span class="main-flag">' + I.t('ad_img_main_badge') + '</span>' : '') +
             '<div class="tile-actions">' +
-            (idx !== 0 ? '<button type="button" data-make-main="' + idx + '">' + I.t('ad_img_make_main') + '</button>' : '<button type="button" data-del-img="' + idx + '">' + I.t('ad_img_delete') + '</button>') +
+            (idx !== 0 ? '<button type="button" class="b-upload-tile" data-make-main="' + idx + '">' + I.t('ad_img_make_main') + '</button>' : '<button type="button" class="b-upload-tile" data-del-img="' + idx + '">' + I.t('ad_img_delete') + '</button>') +
             '</div></div>';
         });
         tiles = tiles.concat(staged.map(function (f, idx) {
           return '<div class="img-tile"><div class="box"><img src="' + URL.createObjectURL(f) + '" alt=""></div>' +
             '<span class="main-flag" style="background:var(--accent-strong)">' + I.t('ad_img_upload') + '</span>' +
-            '<div class="tile-actions"><button type="button" data-del-staged="' + idx + '">' + I.t('ad_img_delete') + '</button></div></div>';
+            '<div class="tile-actions"><button type="button" class="b-upload-tile" data-del-staged="' + idx + '">' + I.t('ad_img_delete') + '</button></div></div>';
         }));
         hostList.innerHTML = tiles.join('');
         qa('[data-del-staged]', hostList).forEach(function (b) {
@@ -1088,25 +1524,25 @@
               '<div class="box"><img src="' + esc(im.url) + '" alt=""></div>' +
               (iIdx === 0 ? '<span class="main-flag">' + I.t('ad_img_main_badge') + '</span>' : '') +
               '<div class="tile-actions">' +
-              (iIdx > 0 ? '<button type="button" data-s-imgleft="' + sIdx + ':' + iIdx + '">' + UI.icon('chevLeft', 12) + I.t('ad_img_move') + '</button>' : '') +
-              (iIdx < sh.images.length - 1 ? '<button type="button" data-s-imgright="' + sIdx + ':' + iIdx + '">' + I.t('ad_img_move') + UI.icon('chevRight', 12) + '</button>' : '') +
-              '<button type="button" data-s-replace="' + sIdx + ':' + iIdx + '">' + I.t('ad_img_replace') + '</button>' +
-              '<button type="button" data-s-delimg="' + sIdx + ':' + iIdx + '">' + I.t('ad_img_delete') + '</button>' +
+              (iIdx > 0 ? '<button type="button" class="b-upload-tile" data-s-imgleft="' + sIdx + ':' + iIdx + '">' + UI.icon('chevLeft', 12) + I.t('ad_img_move') + '</button>' : '') +
+              (iIdx < sh.images.length - 1 ? '<button type="button" class="b-upload-tile" data-s-imgright="' + sIdx + ':' + iIdx + '">' + I.t('ad_img_move') + UI.icon('chevRight', 12) + '</button>' : '') +
+              '<button type="button" class="b-upload-tile" data-s-replace="' + sIdx + ':' + iIdx + '">' + I.t('ad_img_replace') + '</button>' +
+              '<button type="button" class="b-upload-tile" data-s-delimg="' + sIdx + ':' + iIdx + '">' + I.t('ad_img_delete') + '</button>' +
               '</div></div>';
           });
           tiles = tiles.concat(sh.staged.map(function (f, stIdx) {
             return '<div class="img-tile"><div class="box"><img src="' + URL.createObjectURL(f) + '" alt=""></div>' +
               '<span class="main-flag" style="background:var(--pink-deep)">' + I.t('ad_img_upload') + '</span>' +
-              '<div class="tile-actions"><button type="button" data-s-delstaged="' + sIdx + ':' + stIdx + '">' + I.t('ad_img_delete') + '</button></div></div>';
+              '<div class="tile-actions"><button type="button" class="b-upload-tile" data-s-delstaged="' + sIdx + ':' + stIdx + '">' + I.t('ad_img_delete') + '</button></div></div>';
           }));
           var dis = state.preview ? ' disabled' : '';
           return '<div class="adm-shade-card">' +
             '<div class="adm-shade-head">' +
             '<span class="adm-shade-badge num">' + esc(I.t('shade_label')) + ' ' + (sIdx + 1) + '</span>' +
             '<span class="spacer"></span>' +
-            '<button type="button" class="icon-sm" data-s-up="' + sIdx + '" aria-label="' + esc(I.t('ad_img_move')) + '"' + (sIdx === 0 || state.preview ? ' disabled' : '') + '>' + UI.icon('chevUp', 14) + '</button>' +
-            '<button type="button" class="icon-sm" data-s-down="' + sIdx + '" aria-label="' + esc(I.t('ad_img_move')) + '"' + (sIdx === shades.length - 1 || state.preview ? ' disabled' : '') + '>' + UI.icon('chevDown', 14) + '</button>' +
-            '<button type="button" class="icon-sm" data-s-del="' + sIdx + '" aria-label="' + esc(I.t('ad_delete')) + '">' + UI.icon('trash', 15) + '</button>' +
+            '<button type="button" class="icon-sm b-row-move" data-s-up="' + sIdx + '" aria-label="' + esc(I.t('ad_img_move')) + '"' + (sIdx === 0 || state.preview ? ' disabled' : '') + '>' + UI.icon('chevUp', 14) + '</button>' +
+            '<button type="button" class="icon-sm b-row-move" data-s-down="' + sIdx + '" aria-label="' + esc(I.t('ad_img_move')) + '"' + (sIdx === shades.length - 1 || state.preview ? ' disabled' : '') + '>' + UI.icon('chevDown', 14) + '</button>' +
+            '<button type="button" class="icon-sm b-row-delete" data-s-del="' + sIdx + '" aria-label="' + esc(I.t('ad_delete')) + '">' + UI.icon('trash', 15) + '</button>' +
             '</div>' +
             '<div class="adm-form-grid g4">' +
             '<div class="field"><label>' + I.t('ad_shade_number') + '</label><input class="input is-ltr" data-s-field="shade_number" data-s-idx="' + sIdx + '" inputmode="numeric" value="' + esc(sh.shade_number) + '"' + dis + '></div>' +
@@ -1592,7 +2028,7 @@
         '</div><p class="hint mt-1">' + I.t('ad_cat_hint') + '</p></div>' +
 
         '<div class="adm-card"><div class="flex-between mb-2"><h2 style="margin:0">' + I.t('ad_cat_main') + '</h2>' +
-        '<button type="button" class="btn btn-primary btn-sm" id="add-main">' + UI.icon('plus', 14) + I.t('ad_add_cat') + '</button></div>' +
+        '<button type="button" class="btn btn-primary btn-sm" class="b-add-new" class="b-add-new" class="b-add-new" id="add-main">' + UI.icon('plus', 14) + I.t('ad_add_cat') + '</button></div>' +
         '<div class="adm-table-wrap"><table class="adm-table"><thead><tr>' +
         '<th>' + I.t('ad_th_name') + '</th><th>' + I.t('ad_th_products') + '</th><th>' + I.t('ad_th_status') + '</th><th></th>' +
         '</tr></thead><tbody>' +
@@ -1604,13 +2040,13 @@
             (c.show_on_home ? ' ' + pill(I.t('home_categories_title'), 'pill-info') : '') + '</td>' +
             '<td><div class="row-actions">' +
             '<button type="button" class="icon-sm" data-edit-cat="' + esc(c.id) + '" aria-label="' + I.t('ad_edit') + '">' + UI.icon('edit', 15) + '</button>' +
-            '<button type="button" class="icon-sm" data-del-cat="' + esc(c.id) + '" aria-label="' + I.t('ad_delete') + '">' + UI.icon('trash', 15) + '</button>' +
+            '<button type="button" class="icon-sm b-row-delete" data-del-cat="' + esc(c.id) + '" aria-label="' + I.t('ad_delete') + '">' + UI.icon('trash', 15) + '</button>' +
             '</div></td></tr>';
         }).join('') +
         '</tbody></table></div></div>' +
 
         '<div class="adm-card"><div class="flex-between mb-2"><h2 style="margin:0">' + I.t('ad_cat_subs') + '</h2>' +
-        '<button type="button" class="btn btn-primary btn-sm" id="add-sub">' + UI.icon('plus', 14) + I.t('ad_add_sub') + '</button></div>' +
+        '<button type="button" class="btn btn-primary btn-sm" class="b-add-new" class="b-add-new" class="b-add-new" id="add-sub">' + UI.icon('plus', 14) + I.t('ad_add_sub') + '</button></div>' +
         '<div class="adm-table-wrap"><table class="adm-table"><thead><tr>' +
         '<th>' + I.t('ad_th_name') + '</th><th>' + I.t('ad_th_products') + '</th><th>' + I.t('ad_th_status') + '</th><th></th>' +
         '</tr></thead><tbody>' +
@@ -1620,7 +2056,7 @@
             '<td>' + (c.is_active ? pill(I.t('ad_f_active'), 'pill-ok') : pill(I.t('ad_f_inactive'), '')) + '</td>' +
             '<td><div class="row-actions">' +
             '<button type="button" class="icon-sm" data-edit-cat="' + esc(c.id) + '" aria-label="' + I.t('ad_edit') + '">' + UI.icon('edit', 15) + '</button>' +
-            '<button type="button" class="icon-sm" data-del-cat="' + esc(c.id) + '" aria-label="' + I.t('ad_delete') + '">' + UI.icon('trash', 15) + '</button>' +
+            '<button type="button" class="icon-sm b-row-delete" data-del-cat="' + esc(c.id) + '" aria-label="' + I.t('ad_delete') + '">' + UI.icon('trash', 15) + '</button>' +
             '</div></td></tr>';
         }).join('') +
         '</tbody></table></div></div>';
@@ -1698,8 +2134,8 @@
         (isSub ? '' : '<label class="checkbox-row"><input type="checkbox" id="c-home"' + (c.show_on_home ? ' checked' : '') + '> <span>' + I.t('home_categories_title') + '</span></label>') +
         '<label class="checkbox-row"><input type="checkbox" id="c-active"' + (c.is_active ? ' checked' : '') + '> <span>' + I.t('ad_is_active') + '</span></label>' +
         '<div class="adm-modal-footer">' +
-        '<button type="button" class="btn btn-ghost" data-close-x>' + I.t('ad_cancel') + '</button>' +
-        '<button type="button" class="btn btn-primary" id="c-save">' + I.t('ad_save') + '</button>' +
+        '<button type="button" class="btn btn-ghost b-cancel" data-close-x>' + I.t('ad_cancel') + '</button>' +
+        '<button type="button" class="btn btn-primary b-save" id="c-save">' + I.t('ad_save') + '</button>' +
         '</div>');
 
       m.back.querySelector('[data-close-x]').addEventListener('click', m.close);
@@ -1826,7 +2262,7 @@
       '<div class="field"><label>' + I.t('ad_discount_end') + '</label><input class="input is-ltr" type="datetime-local" id="d-end" value="' + esc(isoToLocal(p.discount_ends_at)) + '"></div>' +
       '</div>' +
       '<div class="adm-modal-footer">' +
-      '<button type="button" class="btn btn-ghost" data-close-x>' + I.t('ad_cancel') + '</button>' +
+      '<button type="button" class="btn btn-ghost b-cancel" data-close-x>' + I.t('ad_cancel') + '</button>' +
       '<button type="button" class="btn btn-primary" id="d-save">' + I.t('ad_save') + '</button>' +
       '</div>');
 
@@ -2348,7 +2784,7 @@
       '<div class="field"><label>' + I.t('ad_inv_reason') + '</label>' +
       '<input class="input" id="adj-note" maxlength="200"></div>' +
       '<div class="adm-modal-footer">' +
-      '<button type="button" class="btn btn-ghost" data-close-x>' + I.t('ad_cancel') + '</button>' +
+      '<button type="button" class="btn btn-ghost b-cancel" data-close-x>' + I.t('ad_cancel') + '</button>' +
       '<button type="button" class="btn btn-primary" id="adj-save">' + I.t('ad_save') + '</button>' +
       '</div>');
     var shadeSel = q('#adj-shade', m.body);
@@ -2499,7 +2935,7 @@
         '</div></div>' +
 
         '<div class="adm-card"><div class="flex-between mb-2"><h2 style="margin:0">' + I.t('ad_set_banners') + '</h2>' +
-        '<button type="button" class="btn btn-primary btn-sm" id="add-banner">' + UI.icon('plus', 14) + I.t('ad_set_add_banner') + '</button></div>' +
+        '<button type="button" class="btn btn-primary btn-sm" class="b-add-new" class="b-add-new" class="b-add-new" id="add-banner">' + UI.icon('plus', 14) + I.t('ad_set_add_banner') + '</button></div>' +
         '<p class="hint mb-2">' + I.t('ad_set_banner_hint') + '</p>' +
         '<div class="adm-table-wrap"><table class="adm-table"><thead><tr>' +
         '<th>' + I.t('ad_banner_image') + '</th><th>' + I.t('ad_th_name') + '</th><th>' + I.t('ad_th_status') + '</th><th></th>' +
@@ -2516,7 +2952,7 @@
         }).join('') : '<tr><td class="adm-empty-row" colspan="4">' + I.t('ad_none') + '</td></tr>') +
         '</tbody></table></div>' +
         '<div class="adm-modal-footer" style="justify-content:flex-start">' +
-        '<button type="button" class="btn btn-primary" id="st-save">' + I.t('ad_save') + '</button>' +
+        '<button type="button" class="btn btn-primary b-save" id="st-save">' + I.t('ad_save') + '</button>' +
         '</div></div>' +
 
         /* Storage audit (storage-cleanup run): REPORT-ONLY trigger for
@@ -2796,7 +3232,7 @@
       '<input type="file" class="input" id="b-image" accept="image/jpeg,image/png,image/webp,image/avif"></div>' +
       '<label class="checkbox-row"><input type="checkbox" id="b-active"' + (b.is_active ? ' checked' : '') + '> <span>' + I.t('ad_is_active') + '</span></label>' +
       '<div class="adm-modal-footer">' +
-      '<button type="button" class="btn btn-ghost" data-close-x>' + I.t('ad_cancel') + '</button>' +
+      '<button type="button" class="btn btn-ghost b-cancel" data-close-x>' + I.t('ad_cancel') + '</button>' +
       '<button type="button" class="btn btn-primary" id="b-save">' + I.t('ad_save') + '</button>' +
       '</div>');
     m.back.querySelector('[data-close-x]').addEventListener('click', m.close);
@@ -2985,8 +3421,8 @@
               '</div></td>' +
               '<td><button type="button" class="switch' + (c.show_on_home ? ' on' : '') + '" data-home="' + esc(c.id) + '" aria-label="' + I.t('ad_hcat_visible') + '"></button></td>' +
               '<td><div class="row-actions">' +
-              '<button type="button" class="icon-sm" data-edit="' + esc(c.id) + '" aria-label="' + I.t('ad_edit') + '">' + UI.icon('edit', 15) + '</button>' +
-              '<button type="button" class="icon-sm" data-del="' + esc(c.id) + '" aria-label="' + I.t('ad_delete') + '">' + UI.icon('trash', 15) + '</button>' +
+              '<button type="button" class="icon-sm b-row-edit" data-edit="' + esc(c.id) + '" aria-label="' + I.t('ad_edit') + '">' + UI.icon('edit', 15) + '</button>' +
+              '<button type="button" class="icon-sm b-row-delete" data-del="' + esc(c.id) + '" aria-label="' + I.t('ad_delete') + '">' + UI.icon('trash', 15) + '</button>' +
               '</div></td></tr>';
           }).join('') +
           '</tbody></table></div>' : '<p class="muted">' + I.t('ad_hcat_none') + '</p>') +
@@ -3088,7 +3524,7 @@
       '<label class="checkbox-row"><input type="checkbox" id="hc-home"' + (c.show_on_home ? ' checked' : '') + '> <span>' + I.t('ad_hcat_visible') + '</span></label>' +
       '<label class="checkbox-row"><input type="checkbox" id="hc-active"' + (c.is_active ? ' checked' : '') + '> <span>' + I.t('ad_is_active') + '</span></label>' +
       '<div class="adm-modal-footer">' +
-      '<button type="button" class="btn btn-ghost" data-close-x>' + I.t('ad_cancel') + '</button>' +
+      '<button type="button" class="btn btn-ghost b-cancel" data-close-x>' + I.t('ad_cancel') + '</button>' +
       '<button type="button" class="btn btn-primary" id="hc-save">' + I.t('ad_save') + '</button>' +
       '</div>');
 
@@ -3237,7 +3673,7 @@
         '<div class="field"><label>' + I.t('ad_popup_cta_url') + '</label><input class="input is-ltr" id="pp-cta-url" value="' + esc(pop.popup_cta_url) + '" placeholder="shop.html"></div>' +
         '</div>' +
         '<div class="adm-modal-footer" style="justify-content:flex-start">' +
-        '<button type="button" class="btn btn-primary" id="pp-save">' + I.t('ad_save') + '</button>' +
+        '<button type="button" class="btn btn-primary b-save" id="pp-save">' + I.t('ad_save') + '</button>' +
         '<button type="button" class="btn btn-outline" id="pp-preview">' + I.t('ad_popup_preview') + '</button>' +
         '<button type="button" class="btn btn-ghost" id="pp-new-campaign">' + I.t('ad_popup_new_campaign') + '</button>' +
         '</div>' +
@@ -3386,14 +3822,35 @@
   /* Run 13: brand palette guaranteeing distinct segment colors — prizes
      saved with an empty color get a position-based palette tone instead
      (fix for the one-solid-color published wheel). */
+  /* Run 16: themed fallback palette — wheel_public_state() injects the
+     ORIGINAL per-position default tones server-side for prizes without a
+     configured colour; wheelSegColor() treats those as "unset" and
+     substitutes the themed tone (wheel-palette-1..6) for the position. */
   var WHEEL_PALETTE = ['#F72585', '#B5179E', '#7209B7', '#560BAD', '#F8E9F1', '#FFB3C6'];
+  function wheelTones() {
+    var tones = WHEEL_PALETTE.slice();
+    try {
+      var cs = getComputedStyle(document.documentElement);
+      for (var ti = 0; ti < 6; ti++) {
+        var tv = cs.getPropertyValue('--t-wheel-palette-' + (ti + 1)).trim();
+        if (tv) tones[ti] = tv;
+      }
+    } catch (e) { /* keep captured defaults */ }
+    return tones;
+  }
+  function wheelSegColor(s, i) {
+    var raw = ((s && s.color) || '').toLowerCase();
+    if (!raw || raw === WHEEL_PALETTE[i % 6].toLowerCase()) {
+      return wheelTones()[i % 6];
+    }
+    return s.color;
+  }
 
   function wheelGradient(segs) {
-    var tones = WHEEL_PALETTE;
     var stops = [], acc = 0;
     var step = 360 / segs.length;
     segs.forEach(function (s, i) {
-      var c = s.color || tones[i % tones.length];
+      var c = wheelSegColor(s, i);
       stops.push(c + ' ' + acc.toFixed(2) + 'deg ' + (acc + step).toFixed(2) + 'deg');
       acc += step;
     });
@@ -3404,13 +3861,12 @@
      main.js) — white lines only between identical adjacent colours, so
      the admin preview renders exactly what visitors will see. */
   function wheelDividers(segs) {
-    var tones = ['#F72585', '#B5179E', '#7209B7', '#560BAD', '#F8E9F1', '#FFB3C6'];
     var n = segs.length, step = 360 / n;
     var html = '';
     for (var i = 0; i < n; i++) {
       var j = (i + 1) % n;
-      var c1 = (segs[i].color || tones[i % tones.length]).toLowerCase();
-      var c2 = (segs[j].color || tones[j % tones.length]).toLowerCase();
+      var c1 = wheelSegColor(segs[i], i).toLowerCase();
+      var c2 = wheelSegColor(segs[j], j).toLowerCase();
       if (c1 === c2) {
         html += '<div class="bb-wheel-line" style="transform:rotate(' + ((i + 1) * step).toFixed(2) + 'deg)" aria-hidden="true"></div>';
       }
@@ -3537,7 +3993,7 @@
         '<span id="wh-prob-badge"></span>' +
         '<button type="button" class="btn btn-outline btn-sm" id="wh-preview">' + I.t('ad_wheel_preview') + '</button>' +
         '<button type="button" class="btn btn-primary btn-sm" id="wh-publish">' + I.t('ad_wheel_publish') + '</button>' +
-        '<button type="button" class="btn btn-primary btn-sm" id="wh-save">' + I.t('ad_save') + '</button>' +
+        '<button type="button" class="btn btn-primary btn-sm b-save" id="wh-save">' + I.t('ad_save') + '</button>' +
         '<button type="button" class="btn btn-ghost btn-sm" id="wh-add">' + UI.icon('plus', 14) + I.t('ad_wheel_add_prize') + '</button>' +
         '</div></div>' +
         '<div id="wh-drift" class="adm-warn" hidden></div>' +
@@ -3734,7 +4190,7 @@
             coupon_prefix: String(p.coupon_prefix || 'BLUSH').trim(),
             /* Run 13: never store an empty color — the per-position brand
                palette keeps every segment distinct after publishing. */
-            color: p.color || WHEEL_PALETTE[i % WHEEL_PALETTE.length],
+            color: wheelSegColor(p, i),
             is_enabled: !!p.is_enabled
           };
           chain = chain.then(function () {

@@ -1,67 +1,63 @@
-# Supabase SQL Execution Guide — Run 15
+# Supabase SQL Execution Guide — Run 16
 
-> **TL;DR: Run 15 requires exactly ONE new SQL execution — the Shop-by-Category
-> caption migration (`NO PUBLISH Migration - Homepage Category Caption.sql`).**
-> It adds two admin-editable columns (`homepage_settings.home_categories_sub_en/_ar`)
-> and seeds the new default caption. Everything else in Run 15 is code-side
-> (shop labels, wheel segments, navbar, admin form). The Run 14.1 wheel hotfix
-> and the Edge Function deployments are already done — see §1 history.
+> **TL;DR: Run 16 requires exactly ONE new SQL execution — the Theme
+> Customization migration (`NO PUBLISH Migration - Theme Customization.sql`).**
+> It adds `site_settings.theme_config` (the active published color map) and the
+> optional `theme_presets` table (named themes, admin-only). Everything else in
+> Run 16 is code-side. Run 15's caption migration is listed as already executed
+> only if you ran it — check §1.
 
 ---
 
-## 0. Run 15 — NEW SQL requiring your manual execution
+## 0. Run 16 — NEW SQL requiring your manual execution
 
-**File:** `NO PUBLISH Migration - Homepage Category Caption.sql`
+**File:** `NO PUBLISH Migration - Theme Customization.sql`
 
 **What it changes:**
-- `ALTER TABLE homepage_settings ADD COLUMN IF NOT EXISTS home_categories_sub_en text`
-  and `..._ar text` — the editable caption ABOVE the homepage "Shop by Category"
-  heading (English + Arabic).
-- Seeds the singleton row (id = 1) with the new copy: **"Realms of beauty" /
-  "عوالم الجمال"**. The COALESCE seed rule NEVER overwrites an existing custom
-  value (verified in PGlite).
+- `ALTER TABLE site_settings ADD COLUMN IF NOT EXISTS theme_config jsonb` — the
+  ACTIVE PUBLISHED appearance configuration (a sparse map
+  `{"token": "#hex", ...}` produced by the admin Appearance section). NULL or
+  `{}` means "use the original Blush Beauty theme" — the defaults live
+  immutably in `theme.js` and the CSS fallbacks, never in the database, so
+  publishing can never overwrite them.
+- Creates `theme_presets` (id, name, config jsonb, created_at, updated_at) for
+  OPTIONAL named themes, with an `updated_at` touch trigger.
+- RLS: `theme_presets` is admin-only (`is_admin()` policy, authenticated role);
+  anon gets a SELECT grant but the policy yields zero rows. The new
+  `site_settings` column inherits the table's existing policies (public read
+  for visitors, admin-only write).
 
-**Why a migration:** the caption must be editable from the admin dashboard and
-persist in Supabase. `homepage_settings` is the existing single-row content table
-(the Flash/Featured/Bestsellers titles already live there) — the caption follows
-the identical pattern, rendered by `home.js` with dictionary fallback when a
-value is empty.
+**Idempotent:** safe to run any number of times. SQL Editor → paste the whole
+file → Run.
 
-**RLS:** no policy changes. The table's existing policies cover the new columns
-automatically (public SELECT — the storefront loads the caption anonymously;
-admin UPDATE — `is_admin()` policy verified intact: `scripts/test_run15_migrations.mjs`,
-17/17 in real PostgreSQL).
-
-**Idempotent:** safe to run any number of times. SQL Editor → *New query* →
-paste the whole file → *Run*.
-
-**Verification query (read-only, run after the migration):**
+**Verification queries (read-only):**
 ```sql
-select id, home_categories_sub_en, home_categories_sub_ar from homepage_settings;
--- expect: 1 | Realms of beauty | عوالم الجمال
+select column_name, data_type from information_schema.columns
+  where table_name = 'site_settings' and column_name = 'theme_config';   -- jsonb
+select theme_config from site_settings where id = 1;                     -- NULL before first publish
+select count(*) from public.theme_presets;                               -- 0 (as admin; 0/empty as anon)
 ```
 
-**After executing:** upload the Run 15 site files to your hosting — the changed
-frontend files are `index.html`, `home.js`, `translations.js`, `admin.js`,
-`main.js`, `styles.css`, `demo-catalog.js` — then edit the caption under
-Admin → Settings → "Shop-by-Category caption (English/Arabic)" and the homepage
-updates without any code change.
+**After executing:** upload the Run 16 site files (see the run changelog for
+the full list) — then Admin → Appearance is live: edit colors, preview on
+desktop/mobile, publish without naming anything, or save optional named themes.
+`wheel-spin`, `create-order` and (if you deployed it) `storage-cleanup` are
+unaffected.
+---
 
 ## 1. Scripts you have ALREADY executed (do NOT run again)
 
 | File | Status |
 |---|---|
-| `NO PUBLISH Hotfix - Wheel Randomness no pgcrypto.sql` (Run 14.1) | ✅ Executed during the Run 14.1 session — fixed `function gen_random_bytes(integer) does not exist` by rebuilding `wheel_spin()` randomness on PostgreSQL core built-ins (`gen_random_uuid()` + `md5()`). |
-| `NO PUBLISH Migration - Wheel Enhancements and Order Spin.sql` (Run 13) | ✅ **Already executed by you.** The copy in this package was corrected in-place (Run 14.1) so fresh installs need no pgcrypto — do not re-run. |
-| `NO PUBLISH Migration - Wheel of Fortune.sql` (Run 12, M2) | ✅ Executed in a previous run (copy likewise corrected). |
-| `NO PUBLISH Migration - Homepage Popup Settings.sql` (Run 12, M1) | ✅ Executed in a previous run. |
-| `NO PUBLISH Migration - Product Cost and Inventory Valuation.sql` (Run 12, M3) | ✅ Executed in a previous run. |
-| `NO PUBLISH Database Schema.sql`, shade-pricing and create_order-fix migrations (Runs 1–12 chain) | ✅ Executed in previous runs. |
+| `NO PUBLISH Migration - Homepage Category Caption.sql` (Run 15) | ▶ Run this if you have NOT executed it yet; it is independent of Run 16. |
+| `NO PUBLISH Hotfix - Wheel Randomness no pgcrypto.sql` (Run 14.1) | ✅ Executed during the Run 14.1 session. |
+| `NO PUBLISH Migration - Wheel Enhancements and Order Spin.sql` (Run 13) | ✅ Executed by you (corrected copy shipped for fresh installs). |
+| `NO PUBLISH Migration - Wheel of Fortune.sql` (Run 12, M2) | ✅ Executed (corrected copy shipped). |
+| `NO PUBLISH Migration - Homepage Popup Settings.sql` (Run 12, M1) | ✅ Executed. |
+| `NO PUBLISH Migration - Product Cost and Inventory Valuation.sql` (Run 12, M3) | ✅ Executed. |
+| `NO PUBLISH Database Schema.sql`, shade-pricing and create_order-fix migrations (Runs 1–12 chain) | ✅ Executed. |
 
 ## 2. Execution order for a FRESH database
-
-If you ever rebuild the project from scratch, run in this order (all additive,
-idempotent):
 
 1. `NO PUBLISH Database Schema.sql`
 2. `NO PUBLISH Migration - Shade Pricing and Flash Sale.sql`
@@ -70,73 +66,47 @@ idempotent):
 5. `NO PUBLISH Migration - Product Cost and Inventory Valuation.sql` (M3)
 6. `NO PUBLISH Migration - Wheel of Fortune.sql` (M2)
 7. `NO PUBLISH Migration - Wheel Enhancements and Order Spin.sql` (M13)
-8. `NO PUBLISH Migration - Homepage Category Caption.sql` (M15 — Run 15)
+8. `NO PUBLISH Migration - Homepage Category Caption.sql` (M15)
+9. `NO PUBLISH Migration - Theme Customization.sql` (M16 — Run 16)
 
-pgcrypto is NEVER needed: every wheel migration in this package is pgcrypto-free
-(Run 14.1 correction).
+pgcrypto is NEVER needed (Run 14.1 correction).
 
 ## 3. Edge Functions (NOT SQL)
 
-Running SQL in the SQL Editor creates database objects; it does not deploy Edge
-Functions. `wheel-spin` and `create-order` are already deployed by you. One
-function remains — see `NO PUBLISH - Edge Function Audit (Run 15).md` for the
-full audit:
+SQL Editor work does not deploy Edge Functions. `wheel-spin` and `create-order`
+are deployed; `storage-cleanup` still needs one command (see
+`NO PUBLISH - Edge Function Audit (Run 15).md`):
 
 ```bash
 npx supabase functions deploy storage-cleanup
 ```
 
-(Required for the admin Storage-audit card; the site degrades gracefully without
-it, and no SQL is pending for it.)
-
-## 4. Verification queries (run in SQL Editor — read-only, safe)
+## 4. Verification queries (read-only, safe)
 
 ```sql
--- a) Run 15: caption columns exist and are seeded
+-- a) Run 16: theme column + presets
+select column_name, data_type from information_schema.columns
+  where table_name in ('site_settings','theme_presets')
+    and column_name in ('theme_config','config','name') order by table_name, column_name;
+select theme_config from site_settings where id = 1;
+
+-- b) Run 15: caption columns
 select id, home_categories_sub_en, home_categories_sub_ar from homepage_settings;
--- expect: 1 | Realms of beauty | عوالم الجمال
 
--- b) Run 14.1: the live wheel_spin has NO gen_random_bytes call
---    (comments may mention it historically; the executable body must not)
-select pg_get_functiondef('public.wheel_spin(uuid,text,uuid,text,boolean)'::regprocedure)
-  as def \gset
-```
-A simpler visual check for (b): open the function definition in the editor and
-confirm the roll line uses `substr(md5(gen_random_uuid()::text || gen_random_uuid()::text), 1, 16)`.
-
-Run 13 object checks (unchanged from Run 14, all already verified on your project):
-
-```sql
--- c) the order-spin settings singleton exists
-select * from public.wheel_settings;
-
--- d) the four source-aware uniqueness indexes exist
-select indexname from pg_indexes where tablename='wheel_participations' order by indexname;
-
--- e) the grant trigger is attached to orders
-select tgname from pg_trigger where tgrelid = 'public.orders'::regclass
-  and tgname = 'trg_wheel_order_entitlement';
-
--- f) the canonical 5-argument spin function exists
-select proname, pg_get_function_arguments(oid) from pg_proc
- where proname = 'wheel_spin' and pronamespace = 'public'::regnamespace;
+-- c) Run 14.1: wheel_spin is pgcrypto-free (visual check of the definition)
+select pg_get_functiondef('public.wheel_spin(uuid,text,uuid,text,boolean)'::regprocedure);
 ```
 
 ## 5. Dependencies & order
 
-1. The caption migration (§0) depends only on `homepage_settings` existing
-   (created with the original schema, extended by M1). Nothing else is touched.
-2. Fresh installs: §2 order.
-3. Edge Function deployment (§3): independent of SQL, no required order.
+M16 depends only on `site_settings` (original schema) and `public.is_admin()`
+(original schema). No other object is touched. Fresh installs: §2.
 
 ## 6. Security notes
 
-- No new grants or policies in Run 15: the new caption columns inherit
-  `homepage_settings`' existing RLS (public read, admin-only write — both
-  re-verified under RLS in PGlite).
-- Nothing in Run 15 weakens RLS, grants, or the service-role boundary; prize
-  selection stays 100% server-side (`wheel_spin()` security-definer, service-role
-  only), and no service-role value appears in any migration or frontend file.
-- `wheel-diagnostics.html` remains a read-only tool: its spin-shaped request uses
-  a non-existent campaign id and can never create a participation, coupon or
-  entitlement.
+- The theme configuration contains ONLY color values — no secrets, no PII.
+- `theme_presets` is admin-only via `is_admin()`; verified in PGlite
+  (`scripts/test_run16_migrations.mjs`, 21/21): anon denied read/write on
+  presets, public read of the active config intact, admin CRUD works.
+- The Default Theme is immutable IN CODE (`theme.js` THEME_DEFAULTS + CSS
+  fallbacks) — no database value can overwrite it.
