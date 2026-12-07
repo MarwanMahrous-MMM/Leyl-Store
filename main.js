@@ -396,10 +396,15 @@
     return phHtml(name || 'BB', seed || 0);
   }
 
+  /* Run 22: availability is ONE rule app-wide (DB.effectiveStock) — for
+     products with shades the combined ACTIVE shade stock decides and the
+     disabled main stock field is ignored; products without shades keep
+     the main stock field. */
   function stockLabel(p) {
-    if (p.stock <= 0) return '<span class="stock-dot dot-out"></span>' + I.t('out_of_stock');
-    if (p.stock <= p.lowThreshold) {
-      return '<span class="stock-dot dot-low"></span>' + I.t('low_stock', { n: p.stock });
+    var stock = DB.effectiveStock(p);
+    if (stock <= 0) return '<span class="stock-dot dot-out"></span>' + I.t('out_of_stock');
+    if (stock <= p.lowThreshold) {
+      return '<span class="stock-dot dot-low"></span>' + I.t('low_stock', { n: stock });
     }
     return '<span class="stock-dot dot-ok"></span>' + I.t('in_stock');
   }
@@ -410,7 +415,7 @@
     var badges = '';
     if (p.onSale) badges += '<span class="badge badge-off">' + I.t('off_badge', { p: p.pct }) + '</span>';
     if (p.bestseller) badges += '<span class="badge badge-best">' + I.t('bestseller_badge') + '</span>';
-    if (p.stock <= 0) badges += '<span class="badge badge-out">' + I.t('sold_out_badge') + '</span>';
+    if (DB.effectiveStock(p) <= 0) badges += '<span class="badge badge-out">' + I.t('sold_out_badge') + '</span>';
 
     /* Shade quick-picks: active shades in admin display order (already
        mapped by the data layer). Each chip deep-links to the product

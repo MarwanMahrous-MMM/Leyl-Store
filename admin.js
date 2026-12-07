@@ -83,9 +83,13 @@
     return pill(I.t(m[0]), m[1]);
   }
   function stockPill(p) {
-    if (Number(p.stock) === 0) return pill(I.t('ad_inv_out_alert'), 'pill-danger');
-    if (Number(p.stock) <= Number(p.low_stock_threshold || 5)) return pill(I.t('ad_inv_low_alert'), 'pill-warn');
-    return pill(String(p.stock), 'pill-ok');
+    /* Run 22: the SAME availability rule as the storefront — products
+       with shades are judged by their combined active shade stock (the
+       main stock field is disabled there), the rest by main stock. */
+    var stock = DB.effectiveStock(p);
+    if (stock === 0) return pill(I.t('ad_inv_out_alert'), 'pill-danger');
+    if (stock <= Number(p.low_stock_threshold || 5)) return pill(I.t('ad_inv_low_alert'), 'pill-warn');
+    return pill(String(stock), 'pill-ok');
   }
 
   function isoToLocal(iso) {
@@ -176,7 +180,9 @@
     }
     if (cache.products && !force) return Promise.resolve(cache.products);
     return sb.from('products')
-      .select('*, images:product_images(id,product_id,url,alt,position), cat:categories!products_category_id_fkey(id,slug,name_en,name_ar), sub:categories!products_subcategory_id_fkey(id,slug,name_en,name_ar)')
+      /* Run 22: embed active shades (raw rows) so the stock pill applies
+         the same shade-based availability rule as the storefront */
+      .select('*, images:product_images(id,product_id,url,alt,position), shades:product_shades(id,product_id,shade_number,shade_name_en,shade_name_ar,stock_quantity,low_stock_threshold,price,is_active,display_order), cat:categories!products_category_id_fkey(id,slug,name_en,name_ar), sub:categories!products_subcategory_id_fkey(id,slug,name_en,name_ar)')
       .order('created_at', { ascending: false })
       .limit(1000)
       .then(function (res) {

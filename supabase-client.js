@@ -223,6 +223,40 @@
   }
 
   /* ----------------------------------------------------------------
+     Run 22: ONE availability rule for the whole application.
+
+     Products WITH shades: availability comes ONLY from the individual
+     shade stock quantities (the main Product Stock field is disabled in
+     admin and must never override shade inventory). At least one active
+     shade with stock > 0 => the product is In Stock; all shades at zero
+     => Out of Stock. Products WITHOUT shades keep using the main stock
+     field exactly as before.
+
+     The returned number is the combined purchasable unit count of the
+     ACTIVE shades (missing/invalid shade stock values safely count as
+     zero; inactive shades never contribute). The PDP, cart and checkout
+     already validate the SELECTED shade — this helper only standardises
+     every product-level availability display (cards, badges, wishlist,
+     admin indicators) on the same rule. */
+  function effectiveStock(p) {
+    if (!p) return 0;
+    var shades = (p.shades || []).filter(function (s) {
+      return s && s.is_active !== false && s.active !== false;
+    });
+    if (shades.length) {
+      return shades.reduce(function (sum, s) {
+        /* accept both the normalised shade shape (`stock`) and raw
+           product_shades rows (`stock_quantity`) so admin indicators,
+           which read raw rows, use the same rule */
+        var v = Number(s.stock !== undefined ? s.stock : s.stock_quantity);
+        return sum + (isFinite(v) && v > 0 ? Math.floor(v) : 0);
+      }, 0);
+    }
+    var v = Number(p.stock);
+    return isFinite(v) && v > 0 ? Math.floor(v) : 0;
+  }
+
+  /* ----------------------------------------------------------------
      Settings / homepage / banners
   ---------------------------------------------------------------- */
   var settingsCache = null, settingsAt = 0;
@@ -1582,6 +1616,7 @@
     shadePriceOverride: shadePriceOverride,
     shadePricesDiffer: shadePricesDiffer,
     shadePriceDisplay: shadePriceDisplay,
+    effectiveStock: effectiveStock, /* Run 22: one availability rule everywhere */
     isDemoId: isDemoId,
     createOrder: createOrder,
     trackOrder: trackOrder,

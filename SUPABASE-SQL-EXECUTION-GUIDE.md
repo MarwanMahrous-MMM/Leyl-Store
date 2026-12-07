@@ -1,4 +1,4 @@
-# Supabase SQL Execution Guide — Run 21
+# Supabase SQL Execution Guide — Run 22
 
 > **TL;DR: Run 18 requires ONE corrective SQL execution —
 > `NO PUBLISH Migration - Corrective Settings Columns.sql`** — it adds the
@@ -11,7 +11,35 @@
 
 ---
 
-## 0. Run 21 — NO new SQL
+## 0. Run 22 — NEW SQL requiring your manual execution (1 file)
+
+**File: `NO PUBLISH Migration - New Product Position One.sql`**
+
+Execute it in the Supabase SQL Editor (same procedure as every previous
+migration; idempotent — safe to run again). It contains TWO corrections:
+
+1. **New-product ordering (the main fix).** A BEFORE trigger on `products`
+   places a newly created (or newly ACTIVATED) product at manual position #1
+   of the default storefront ordering and shifts every existing active
+   product down by one, preserving their relative order (no duplicates, no
+   gaps). It reuses the existing `products.display_order` column — no new
+   ordering column, no new RPC. Plain edits of already-active products never
+   re-trigger, and `admin_reorder_product()` / the row-level ordering UI keep
+   working unchanged.
+2. **Availability fix (part of the same run).** `shop_product_ids()` is
+   updated IN PLACE so the Shop's "In stock only" filter judges products
+   WITH shades by their ACTIVE shades only (the disabled main stock field
+   never overrides shade inventory); products without shades keep using the
+   main stock field. This mirrors the client-side rule exactly.
+
+After executing, hard-refresh the admin dashboard and the shop once. No
+product rows are modified at migration time; RLS policies and admin-only
+permissions are unchanged. **Do not run this against production before
+approving it** (deliverable only).
+
+---
+
+## 0-bis. Run 21 — NO new SQL
 
 Run 21 is an admin-interface correction only: the Product ordering panel was
 replaced by an editable position field + Save control inside every product
