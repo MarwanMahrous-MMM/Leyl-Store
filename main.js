@@ -556,10 +556,10 @@
   ];
 
   function wordmarkHtml(s) {
-    var name = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en || 'Blush Beauty') : (s.brand_name_en || s.brand_name_ar || 'Blush Beauty');
+    var name = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en || 'توت ستور') : (s.brand_name_en || s.brand_name_ar || 'TUT Store');
     var words = String(name).trim().split(/\s+/);
-    var main = words.shift() || 'Blush';
-    var sub = words.join(' ') || 'Beauty';
+    var main = words.shift() || 'TUT';
+    var sub = words.join(' ') || 'Store';
     return '<span class="brand-main">' + esc(main) + '</span><span class="brand-sub">' + esc(sub) + '</span>';
   }
   /* Run 19: the wordmark follows the active language immediately — the
@@ -882,12 +882,12 @@
       if (!live && s && (s.brand_name_en || s.brand_name_ar)) {
         live = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en) : (s.brand_name_en || s.brand_name_ar);
       }
-      rights.textContent = I.t('ft_rights', { y: new Date().getFullYear(), brand: live || 'Blush Beauty' });
+      rights.textContent = I.t('ft_rights', { y: new Date().getFullYear(), brand: live || 'TUT Store' });
       }).catch(function () {
         var rights = host.querySelector('[data-foot-rights]');
         if (rights) {
           var liveName = (window.BB_BRAND && BB_BRAND.brandName(BB_BRAND.cached(), I.lang)) ||
-            (s && (I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en) : (s.brand_name_en || s.brand_name_ar))) || 'Blush Beauty';
+            (s && (I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en) : (s.brand_name_en || s.brand_name_ar))) || 'TUT Store';
           rights.textContent = I.t('ft_rights', { y: new Date().getFullYear(), brand: liveName });
         }
         var care = host.querySelector('[data-foot-care]');
@@ -1385,10 +1385,41 @@
     }
   }
 
+  /* Run 23: readable text tone for a given background — used by the
+     selected shade button (and any future themed surface) so the label
+     stays visible on light, dark, pastel and saturated backgrounds.
+     Picks the candidate with the best WCAG contrast ratio against the
+     background via the theme engine's luminance contrast() instead of
+     forcing white or black for every shade. */
+  function toneFor(bg, candidates) {
+    var cands = (candidates || ['#FFFFFF', '#2C2823']).filter(function (c) { return !!c; });
+    var best = null, bestRatio = -1;
+    cands.forEach(function (c) {
+      var r = window.BB_THEME ? window.BB_THEME.contrast(c, bg) : null;
+      if (r === null || !isFinite(r)) return;
+      if (r > bestRatio) { bestRatio = r; best = c; }
+    });
+    /* design-coherent pure tones (white / brand ink) win whenever they
+       reach 4.5:1. On highly saturated backgrounds neither pure candidate
+       can — the theme engine's readableAgainst() mixes toward a tone that
+       does, so it becomes the fallback instead of a harsh forced black. */
+    if (best && bestRatio >= 4.5) return best;
+    if (window.BB_THEME && window.BB_THEME.readableAgainst) {
+      try {
+        var mixed = window.BB_THEME.readableAgainst(bg);
+        var r = window.BB_THEME.contrast(mixed, bg);
+        if (r !== null && isFinite(r) && r > bestRatio) return mixed;
+      } catch (e) { /* ignore */ }
+    }
+    /* no usable contrast (invalid colors): fall back to light text */
+    return best || '#FFF7EF';
+  }
+
   window.UI = {
     icon: icon,
     esc: esc,
     money: money,
+    toneFor: toneFor,
     toast: toast,
     confirm: confirmDialog,
     boot: boot,

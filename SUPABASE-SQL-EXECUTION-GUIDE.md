@@ -1,4 +1,4 @@
-# Supabase SQL Execution Guide — Run 22
+# Supabase SQL Execution Guide — Run 25
 
 > **TL;DR: Run 18 requires ONE corrective SQL execution —
 > `NO PUBLISH Migration - Corrective Settings Columns.sql`** — it adds the
@@ -11,7 +11,59 @@
 
 ---
 
-## 0. Run 22 — NEW SQL requiring your manual execution (1 file)
+## 0. Run 26 — TUT Store Brand Defaults (one migration, conditional)
+
+Run 26 changes the default business identity to English **TUT Store** /
+Arabic **توت ستور**. Code defaults (HTML metadata, JS fallbacks, demo
+catalog, schema defaults) were updated in code. ONE migration file is
+provided for the LIVE database:
+
+- File: `NO PUBLISH Migration - TUT Store Brand Defaults.sql`
+- When: ONLY if the live `site_settings` row still stores the old
+  defaults ("Blush Beauty" / "بلاش بيوتي" / "بلَش بيوتي" and the matching
+  WhatsApp greetings). If the operator already saved custom names, those
+  are preserved and the migration changes nothing for them.
+- How: Supabase Dashboard → SQL Editor → paste → Run (idempotent).
+- Safety: guarded UPDATEs touching ONLY the exact old-default strings;
+  custom names, logos, social-sharing text, RLS and all other settings
+  are untouched. A verification SELECT is included at the end.
+
+---
+
+## 0-bis. Run 25 — NO new SQL
+
+Run 25 (product image ordering & main image selection) requires NO
+database migration: the existing `product_images.position` column is the
+single ordering column (reused — no new ordering columns or tables), and
+reordering writes ONLY that column. The Supabase Storage layout, the
+centralized WebP conversion and the reference-counted cleanup are
+untouched.
+
+---
+
+## 0-ter. Run 24 — NO new SQL
+
+Run 24 is a mobile-only storefront fix (shade-product availability and
+breadcrumb/title alignment). NO database migration is required: the data
+layer changes live in `supabase-client.js` (the legacy in-stock filter now
+applies the same shade-aware rule client-side), and the migrated
+`shop_product_ids()` RPC from the Run 22 SQL file below ALREADY implements
+the shade-aware in-stock rule server-side — executing that file remains
+the owner's pending manual step from the earlier run.
+
+---
+
+## 0-ter. Run 23 — NO new SQL
+
+Run 23 is a storefront UI + color-preset run (shade-button readability,
+mobile product gallery swipe, three burgundy preset palettes). It needs NO
+database migration: the presets live in `theme.js` (built-in definitions)
+and the editor/preview/reset flows are unchanged. The Run 22 migration file
+below is still pending YOUR manual execution from the previous run.
+
+---
+
+## 0-ter. Run 22 — NEW SQL requiring your manual execution (1 file)
 
 **File: `NO PUBLISH Migration - New Product Position One.sql`**
 
@@ -39,7 +91,7 @@ approving it** (deliverable only).
 
 ---
 
-## 0-bis. Run 21 — NO new SQL
+## 0-ter. Run 21 — NO new SQL
 
 Run 21 is an admin-interface correction only: the Product ordering panel was
 replaced by an editable position field + Save control inside every product

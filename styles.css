@@ -937,6 +937,19 @@ select.input {
 
 /* ---------------- Page header (interior pages) ---------------- */
 .page-head { padding: clamp(28px, 5vw, 52px) 0 clamp(20px, 3vw, 32px); }
+/* Run 24: the vertical shorthand above resets the container's inline
+   padding to 0, so on narrow screens the breadcrumb and the page title
+   sit flush against the screen edge while the page content keeps the
+   container gutter. Mobile only — the desktop page-head positioning is
+   left exactly as shipped. The inline padding mirrors .container so the
+   breadcrumb, the title and the product grid share one left edge, and
+   long breadcrumbs wrap instead of overflowing. */
+@media (max-width: 767px) {
+  .page-head { padding-inline: 20px; }
+}
+@media (min-width: 768px) and (max-width: 899px) {
+  .page-head { padding-inline: 32px; }
+}
 .page-head .display-1 { margin-top: 8px; }
 .page-head .lead { margin-top: 10px; max-width: 560px; }
 .breadcrumb {
@@ -1041,8 +1054,19 @@ select.input {
   border-radius: var(--radius);
   overflow: hidden;
   background: var(--surface-2);
+  /* Run 23: native-feeling mobile swipe. pan-y keeps vertical page
+     scrolling with the thumb; horizontal gestures are handled by the
+     gallery (product.js), and overscroll containment stops the browser
+     history-swipe from hijacking edge swipes on the gallery. */
+  touch-action: pan-y;
+  overscroll-behavior-x: contain;
 }
 .pdp-main-img img, .pdp-main-img .ph { width: 100%; height: 100%; }
+/* Run 23: short directional slide when navigating by swipe */
+.pdp-main-img img.pdp-swipe-next { animation: pdpSwipeNext .22s ease; }
+.pdp-main-img img.pdp-swipe-prev { animation: pdpSwipePrev .22s ease; }
+@keyframes pdpSwipeNext { from { opacity: .35; transform: translateX(26px); } to { opacity: 1; transform: none; } }
+@keyframes pdpSwipePrev { from { opacity: .35; transform: translateX(-26px); } to { opacity: 1; transform: none; } }
 /* Main PDP image: contain with subtle padding so the full photograph
    fits comfortably inside its frame with even whitespace; proportions
    preserved, no cropping or clipping. */
@@ -1718,9 +1742,16 @@ select.input {
   border-color: var(--t-btn-shade-active-border, var(--pink-hot));
   background: var(--t-btn-shade-active-bg, var(--pink-wash));
   box-shadow: inset 0 0 0 1px var(--pink-hot);
+  /* Run 23: the label must stay readable on ANY active background —
+     product.js computes a contrast-based tone per selected button and
+     publishes it as --t-shade-active-fg (the theme's active-text token
+     is the first candidate). The old hardcoded pink broke on pink. */
+  color: var(--t-shade-active-fg, var(--t-btn-shade-active-text, #FFF7EF));
 }
-.shade-btn.active .shade-btn-num { color: var(--pink-deep); }
-.shade-btn.active .shade-btn-name { color: var(--pink-deep); }
+.shade-btn.active .shade-btn-num { color: inherit; }
+.shade-btn.active .shade-btn-name { color: inherit; opacity: .92; }
+.shade-btn.active .shade-btn-price { color: inherit; opacity: .92; }
+.shade-btn.active .shade-btn-low { color: inherit; opacity: .8; }
 .shade-btn.is-out { opacity: .55; cursor: not-allowed; }
 .shade-btn.is-out .shade-btn-num { text-decoration: line-through; color: var(--ink-3); }
 .shade-btn.is-out:hover { border-color: var(--line-strong); background: var(--surface); }
@@ -1739,7 +1770,7 @@ select.input {
   line-height: 1.2;
   white-space: nowrap;
 }
-.shade-btn.active .shade-btn-price { color: var(--pink-deep); }
+.shade-btn.active .shade-btn-price { color: inherit; opacity: .92; }
 /* Per-shade low-stock alert: remaining quantity shown on the button
    only when the shade reaches its own threshold. One line, kept fully
    inside the button (the button grows: height auto + min-height). */

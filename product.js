@@ -45,7 +45,7 @@
       '<p style="color:var(--ink-2);margin-bottom:20px">' + UI.esc(I.t('pdp_not_found_text')) + '</p>' +
       '<a class="btn btn-primary b-continue-filled" href="shop.html">' + UI.esc(I.t('continue_shopping')) + '</a>' +
       '</div>';
-    document.title = (window.BB_BRAND && BB_BRAND.brandName(BB_BRAND.cached(), I.lang)) || 'Blush Beauty';
+    document.title = (window.BB_BRAND && BB_BRAND.brandName(BB_BRAND.cached(), I.lang)) || 'TUT Store';
   }
 
   function render() {
@@ -67,7 +67,7 @@
       selectedImg = 0;
       shade = null;
       UI.registerShareProduct(p); /* for the PDP share button */
-      var bn = (window.BB_BRAND && BB_BRAND.brandName(BB_BRAND.cached(), I.lang)) || 'Blush Beauty';
+      var bn = (window.BB_BRAND && BB_BRAND.brandName(BB_BRAND.cached(), I.lang)) || 'TUT Store';
       document.title = p.nameEn + ' | ' + bn;
       /* Shades load independently: if the shades migration has not run
          yet (or the product simply has none) the PDP works unchanged. */
@@ -99,6 +99,28 @@
     }
     if (!shade && shades.length === 1) {
       shade = shades[0]; /* single available shade: select automatically */
+    }
+    /* Run 24 (MOBILE ONLY): a shaded product must never open on a dead
+       end. Without a preselection the stock line reads "select a shade
+       first" and both add-to-cart buttons sit disabled — which on a
+       phone reads as the product being sold out even when shades are in
+       stock. Two mobile cases are fixed here:
+       1. multi-shade products open with the first PURCHASABLE shade
+          preselected, so the stock line and the CTA show real
+          availability immediately;
+       2. a deep link / URL param pointing at an OUT-OF-STOCK shade
+          switches to the first purchasable shade instead of presenting
+          the whole product as out of stock — one unavailable shade must
+          never mark the entire product sold out.
+       Availability always comes from the per-shade stock (the same
+       effective-stock rule used app-wide); shade-less products and the
+       desktop flow are untouched (desktop keeps the neutral
+       "select a shade" state it has always had). */
+    if (window.innerWidth < 900) {
+      var purch = function (s) { return !!(s && s.stock > 0); };
+      if (shades.some(purch) && (!shade || !purch(shade))) {
+        shade = shades.find(purch) || shade;
+      }
     }
     if (shade) selectedImg = 0;
   }
@@ -147,6 +169,14 @@
   function stockLine() {
     var p = product;
     if (hasShades() && !shade) {
+      /* Run 24 (MOBILE ONLY): with no shade preselected yet the neutral
+         "select a shade first" line still makes sense — EXCEPT when the
+         whole product is sold out (every active shade at zero). There the
+         label must say Out of stock (the card badge already does), never
+         a soft prompt. Desktop keeps its exact previous wording. */
+      if (DB.effectiveStock(p) <= 0 && window.innerWidth < 900) {
+        return '<p class="pdp-stock is-out"><span class="stock-dot dot-out"></span>' + UI.esc(I.t('out_of_stock')) + '</p>';
+      }
       return '<p class="pdp-stock"><span class="stock-dot dot-low"></span>' + UI.esc(I.t('shade_required')) + '</p>';
     }
     var stock = currentStock();
@@ -311,6 +341,25 @@
     wireGallery();
     wireShadeButtons();
     wireActions();
+    applyShadeBtnTone();
+  }
+
+  /* Run 23: readable label on the SELECTED shade button. The active
+     background is a theme token (any light, dark, pastel or saturated
+     color the admin picks), and the old stylesheet hardcoded the label
+     to the brand pink — invisible on pink/burgundy backgrounds. The
+     label color is now chosen per selected button by WCAG contrast
+     among the theme's active-text token, white and the brand ink, and
+     published as a custom property the CSS consumes. */
+  function applyShadeBtnTone() {
+    document.querySelectorAll('.shade-btn').forEach(function (b) {
+      if (!b.classList.contains('active')) { b.style.removeProperty('--t-shade-active-fg'); return; }
+      var cs = getComputedStyle(b);
+      /* backgroundColor resolves the --t-btn-shade-active-bg token chain */
+      var bg = cs.backgroundColor;
+      var themeText = (cs.getPropertyValue('--t-btn-shade-active-text') || '').trim();
+      b.style.setProperty('--t-shade-active-fg', UI.toneFor(bg, [themeText, '#FFFFFF', '#2C2823']));
+    });
   }
 
   function mainImage(images) {
@@ -324,13 +373,75 @@
   function wireGallery() {
     document.querySelectorAll('.pdp-thumb').forEach(function (b) {
       b.addEventListener('click', function () {
-        selectedImg = Number(b.dataset.img);
-        var holder = document.querySelector('.pdp-main-img');
-        holder.innerHTML = mainImage(galleryImages());
-        document.querySelectorAll('.pdp-thumb').forEach(function (x) {
-          x.classList.toggle('active', Number(x.dataset.img) === selectedImg);
-        });
+        showImage(Number(b.dataset.img));
       });
+    });
+    wireSwipe();
+  }
+
+  /* Run 23: one image-swap path for thumbnails AND swipes — swaps the
+     main image, syncs the active thumbnail and optionally plays a short
+     directional slide so swiping feels like a modern shopping app. */
+  function showImage(i, dir) {
+    var imgs = galleryImages();
+    if (!imgs || !imgs.length) return;
+    var next = Math.max(0, Math.min(imgs.length - 1, i));
+    if (next === selectedImg && !dir) return;
+    selectedImg = next;
+    var holder = document.querySelector('.pdp-main-img');
+    if (holder) {
+      holder.innerHTML = mainImage(imgs);
+      if (dir) {
+        var img = document.getElementById('pdp-main-src');
+        if (img) {
+          img.classList.add(dir === 'next' ? 'pdp-swipe-next' : 'pdp-swipe-prev');
+          img.addEventListener('animationend', function () {
+            img.classList.remove('pdp-swipe-next', 'pdp-swipe-prev');
+          }, { once: true });
+        }
+      }
+    }
+    document.querySelectorAll('.pdp-thumb').forEach(function (x) {
+      x.classList.toggle('active', Number(x.dataset.img) === selectedImg);
+    });
+  }
+
+  /* Run 23: native touch swipe on the mobile product gallery. Swipe
+     left = next image, swipe right = previous (clamped at the ends).
+     The gesture only claims the interaction once the movement is clearly
+     horizontal (first-intent lock at 10px), ignores two-finger pinch
+     zoom, ignores sub-threshold jitters (<40px or >800ms), and never
+     runs on desktop. Vertical intent keeps native page scrolling. */
+  function wireSwipe() {
+    var holder = document.querySelector('.pdp-main-img');
+    if (!holder) return;
+    var startX = 0, startY = 0, startT = 0, locked = null;
+    holder.addEventListener('touchstart', function (e) {
+      if (e.touches.length > 1) { locked = null; return; } /* pinch zoom */
+      startX = e.touches[0].clientX;
+      startY = e.touches[0].clientY;
+      startT = Date.now();
+      locked = null;
+    }, { passive: true });
+    holder.addEventListener('touchmove', function (e) {
+      if (e.touches.length > 1) { locked = null; return; }
+      var dx = e.touches[0].clientX - startX;
+      var dy = e.touches[0].clientY - startY;
+      /* first-intent lock: whichever axis crosses 10px first owns the gesture */
+      if (locked === null && (Math.abs(dx) > 10 || Math.abs(dy) > 10)) {
+        locked = Math.abs(dx) > Math.abs(dy) ? 'x' : 'y';
+      }
+      /* horizontal swipe: stop the page from scrolling under the thumb */
+      if (locked === 'x' && e.cancelable) e.preventDefault();
+    }, { passive: false });
+    holder.addEventListener('touchend', function (e) {
+      if (locked !== 'x') return;
+      var t = e.changedTouches[0];
+      var dx = t.clientX - startX;
+      var dt = Date.now() - startT;
+      if (Math.abs(dx) >= 40 && dt < 800) {
+        showImage(selectedImg + (dx < 0 ? 1 : -1), dx < 0 ? 'next' : 'prev');
+      }
     });
   }
 
