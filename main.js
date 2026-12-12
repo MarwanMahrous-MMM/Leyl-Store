@@ -555,19 +555,130 @@
     { key: 'flash', label: 'nav_flash', href: 'shop.html?cat=flash', match: function (u) { return u.pathname.endsWith('/shop.html') && u.search.indexOf('cat=flash') !== -1; } }
   ];
 
+  /* Run 29: the wordmark renders the configured business name EXACTLY
+     as entered — the old code force-appended "Store" when the name was
+     a single word ("Khayal" became "Khayal Store"), which the branding
+     spec forbids. "Khayal" → one part; "Khayal Cosmetics" → main
+     "Khayal" + sub "Cosmetics"; "خَيَال" renders as typed. */
   function wordmarkHtml(s) {
-    var name = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en || 'توت ستور') : (s.brand_name_en || s.brand_name_ar || 'TUT Store');
+    var name = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en || 'خَيَال') : (s.brand_name_en || s.brand_name_ar || 'Khayal');
     var words = String(name).trim().split(/\s+/);
-    var main = words.shift() || 'TUT';
-    var sub = words.join(' ') || 'Store';
-    return '<span class="brand-main">' + esc(main) + '</span><span class="brand-sub">' + esc(sub) + '</span>';
+    var main = words.shift() || 'Khayal';
+    var sub = words.join(' ');
+    return '<span class="brand-main">' + esc(main) + '</span>' + (sub ? '<span class="brand-sub">' + esc(sub) + '</span>' : '');
+  }
+  /* Run 29 + Run 31: navbar logo feature — a configured PNG (settings
+     navbar_logo_url) replaces the text wordmark in the navbar on
+     desktop AND in the mobile drawer; CSS keeps the original aspect
+     ratio (height box + width auto + object-fit:contain). Removing the
+     logo restores the exact text name — no empty container, no broken
+     image. The English/Arabic name fields stay editable and keep
+     driving the footer wordmark, tab titles, favicon and share
+     metadata. The src carries a version param (same cache-busting
+     pattern as the Run 19 favicon) so a replaced logo is never stale. */
+  function brandSlotHtml(s) {
+    var logo = s && s.navbar_logo_url ? String(s.navbar_logo_url) : '';
+    if (logo) {
+      var alt = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en || 'خَيَال') : (s.brand_name_en || s.brand_name_ar || 'Khayal');
+      var src = logo + (logo.indexOf('?') > -1 ? '&' : '?') + 'v=bb31';
+      return '<img class="navbar-logo-img" src="' + esc(src) + '" alt="' + esc(alt) + '">';
+    }
+    return wordmarkHtml(s);
+  }
+  /* Run 31: transparent-margin display copy. A square master PNG very
+     often carries large FULLY TRANSPARENT margins around the artwork;
+     inside a navbar-height box with object-fit:contain the visible
+     artwork then renders at a fraction of the box and becomes hard to
+     read (the reported 2048×2048 case). After the original URL paints,
+     fetch it, measure the alpha bounding box and — ONLY when margins
+     exceed ~2% per side — redraw just the artwork into a small canvas
+     (up to 128px — Run 33, crisp on 2x-3x DPR phone screens) and swap
+     the src to that cached
+     data: URL. The uploaded file in Supabase is NEVER modified; the
+     original stays the fallback: any fetch/decode/CORS/canvas failure
+     simply keeps the original image, exactly as Run 29 did. */
+  var TRIM_CACHE_KEY = 'bb_navlogo_trim_v1';
+  function trimCache() {
+    try { return JSON.parse(localStorage.getItem(TRIM_CACHE_KEY) || '{}'); } catch (e) { return {}; }
+  }
+  function trimSave(url, dataUrl) {
+    try {
+      var c = trimCache();
+      c[url] = dataUrl;
+      var keys = Object.keys(c);
+      if (keys.length > 6) delete c[keys[0]];
+      localStorage.setItem(TRIM_CACHE_KEY, JSON.stringify(c));
+    } catch (e) { /* storage full or blocked — trimming is optional */ }
+  }
+  function applyLogoTrim(imgEl, url) {
+    if (!url) return;
+    var cached = trimCache()[url];
+    if (cached) { imgEl.src = cached; return; }
+    if (!window.fetch || !document.createElement('canvas').getContext) return;
+    fetch(url, { mode: 'cors' }).then(function (r) {
+      if (!r.ok) throw new Error('http ' + r.status);
+      return r.blob();
+    }).then(function (blob) {
+      if (blob.type && !/^image\/(png|webp)$/i.test(blob.type)) return null; /* JPEG etc. keep as-is */
+      return new Promise(function (res, rej) {
+        var o = URL.createObjectURL(blob), im = new Image();
+        im.onload = function () { URL.revokeObjectURL(o); res(im); };
+        im.onerror = function () { URL.revokeObjectURL(o); rej(new Error('decode')); };
+        im.src = o;
+      });
+    }).then(function (im) {
+      if (!im) return;
+      var w = im.naturalWidth, h = im.naturalHeight;
+      if (!w || !h) return;
+      var cv = document.createElement('canvas');
+      cv.width = w; cv.height = h;
+      var cx = cv.getContext('2d', { willReadFrequently: true });
+      cx.drawImage(im, 0, 0);
+      var d;
+      try { d = cx.getImageData(0, 0, w, h).data; } catch (e) { return; } /* tainted canvas — keep original */
+      var x0 = w, y0 = h, x1 = -1, y1 = -1;
+      for (var y = 0; y < h; y++) {
+        for (var x = 0; x < w; x++) {
+          if (d[(y * w + x) * 4 + 3] > 8) {
+            if (x < x0) x0 = x;
+            if (x > x1) x1 = x;
+            if (y < y0) y0 = y;
+            if (y > y1) y1 = y;
+          }
+        }
+      }
+      if (x1 < 0) return; /* fully transparent — nothing sensible to show */
+      var aw = x1 - x0 + 1, ah = y1 - y0 + 1;
+      if (aw >= w * 0.98 && ah >= h * 0.98) return; /* <2% margins — no benefit */
+      var k = Math.min(128 / Math.max(ah, aw), 4); /* Run 33: 112 -> 128 for 3x-DPR clarity */
+      var out = document.createElement('canvas');
+      out.width = Math.max(1, Math.round(aw * k));
+      out.height = Math.max(1, Math.round(ah * k));
+      out.getContext('2d').drawImage(cv, x0, y0, aw, ah, 0, 0, out.width, out.height);
+      var dataUrl = out.toDataURL('image/png');
+      trimSave(url, dataUrl);
+      if (imgEl.isConnected) imgEl.src = dataUrl;
+    }).catch(function () { /* keep the original URL */ });
+  }
+  /* Run 29: update EVERY brand slot (desktop navbar + mobile drawer).
+     The drawer previously carried a HARDCODED "BLUSH BEAUTY" wordmark
+     that no updater ever touched — exactly why the old name persisted
+     on mobile after the configured name changed. The footer wordmark
+     stays text-based by design. Run 31: each logo slot then gets the
+     trimmed display copy (async, cached). */
+  function updateBrandSlots(s) {
+    var html = brandSlotHtml(s || {});
+    document.querySelectorAll('[data-brand-slot]').forEach(function (slot) {
+      slot.innerHTML = html;
+      var img = slot.querySelector('.navbar-logo-img');
+      if (img && s && s.navbar_logo_url) applyLogoTrim(img, img.src);
+    });
   }
   /* Run 19: the wordmark follows the active language immediately — the
      saved ARABIC business name appears as soon as the UI switches to AR. */
   window.addEventListener('bb:lang', function () {
     var s = (window.BB_BRAND && BB_BRAND.cached()) || {};
-    var slot = document.querySelector('[data-brand-slot]');
-    if (slot) slot.innerHTML = wordmarkHtml(s);
+    updateBrandSlots(s);
     var foot = document.querySelector('.foot-logo');
     if (foot) foot.innerHTML = wordmarkHtml(s);
   });
@@ -584,7 +695,10 @@
       '<div class="header-main"><div class="container header-grid">' +
       '<button type="button" class="icon-btn nav-open" data-i18n-aria="menu">' + icon('menu', 22) + '</button>' +
       '<a class="brand" href="index.html" data-brand-slot>' +
-      '<span class="brand-main">BLUSH</span><span class="brand-sub">BEAUTY</span>' +
+      /* Run 29: static first-paint default = Khayal wordmark. The
+         persistent cache prefill below replaces it synchronously when
+         a name is already saved, so the old name never flashes. */
+      '<span class="brand-main">Khayal</span>' +
       '</a>' +
       '<nav class="main-nav" aria-label="Main">' + navHtml + '</nav>' +
       '<div class="header-actions">' +
@@ -677,9 +791,12 @@
     drawer.hidden = true;
     drawer.innerHTML =
       '<div class="drawer-head">' +
-      /* Two-part wordmark wrapped in .brand so the drawer CSS can stack
-         it ("Blush" above "Beauty") independently of the close button. */
-      '<span class="brand"><span class="brand-main">BLUSH</span><span class="brand-sub">BEAUTY</span></span>' +
+      /* Run 29: the drawer brand follows the SAME configured identity as
+         the desktop navbar (text wordmark or navbar PNG logo) — the old
+         hardcoded "BLUSH BEAUTY" never followed the settings and is the
+         root cause of the stale mobile name. Built synchronously from
+         the persistent cache so the saved name is there from creation. */
+      '<span class="brand" data-brand-slot>' + brandSlotHtml((window.BB_BRAND && BB_BRAND.cached()) || {}) + '</span>' +
       '<button type="button" class="icon-btn drawer-close" data-i18n-aria="close">' + icon('x', 22) + '</button>' +
       '</div>' +
       '<div class="drawer-links">' + navHtml +
@@ -754,23 +871,20 @@
       markActiveNav();
     });
 
-    /* Run 19: the wordmark is pre-filled from the PERSISTENT settings
-       cache synchronously (brand.js) — the saved business name renders
-       before first paint and "Blush Beauty" never flashes. */
-    var preSlot = host.querySelector('[data-brand-slot]');
-    if (preSlot && window.BB_BRAND && window.BB_BRAND.cached()) {
-      preSlot.innerHTML = wordmarkHtml(window.BB_BRAND.cached());
+    /* Run 19 + Run 29: the wordmark/logo is pre-filled from the
+       PERSISTENT settings cache synchronously (brand.js) across ALL
+       brand slots (header + drawer) — the saved identity renders
+       before first paint and the old name never flashes. */
+    if (window.BB_BRAND && window.BB_BRAND.cached()) {
+      updateBrandSlots(window.BB_BRAND.cached());
     }
-    /* brand + demo banner from settings. The wordmark ALWAYS keeps its
-       two-part typography ("Blush" large, "Beauty" small): the old code
-       collapsed the configured name into ONE brand-main span (or replaced
-       the whole brand with the logo image), which is why the correct
-       two-size logo appeared only for a moment before JS swapped it. */
+    /* brand + demo banner from settings. Run 29: the navbar renders the
+       exact configured name (single-part when it is one word — no
+       forced "Store" suffix) or the configured navbar PNG logo; the
+       footer keeps the text wordmark. */
     DB.getSettings().then(function (s) {
-      var slot = host.querySelector('[data-brand-slot]');
-      if (!slot) return;
-      slot.innerHTML = wordmarkHtml(s);
-    }).catch(function () { /* keep default wordmark */ });
+      updateBrandSlots(s);
+    }).catch(function () { /* keep the cached/default brand */ });
 
     if (DB.mode === 'demo') {
       var demoBar = document.createElement('div');
@@ -882,12 +996,12 @@
       if (!live && s && (s.brand_name_en || s.brand_name_ar)) {
         live = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en) : (s.brand_name_en || s.brand_name_ar);
       }
-      rights.textContent = I.t('ft_rights', { y: new Date().getFullYear(), brand: live || 'TUT Store' });
+      rights.textContent = I.t('ft_rights', { y: new Date().getFullYear(), brand: live || 'Khayal' });
       }).catch(function () {
         var rights = host.querySelector('[data-foot-rights]');
         if (rights) {
           var liveName = (window.BB_BRAND && BB_BRAND.brandName(BB_BRAND.cached(), I.lang)) ||
-            (s && (I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en) : (s.brand_name_en || s.brand_name_ar))) || 'TUT Store';
+            (s && (I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en) : (s.brand_name_en || s.brand_name_ar))) || 'Khayal';
           rights.textContent = I.t('ft_rights', { y: new Date().getFullYear(), brand: liveName });
         }
         var care = host.querySelector('[data-foot-care]');
