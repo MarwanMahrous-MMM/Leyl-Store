@@ -22,6 +22,13 @@
 (function () {
   'use strict';
 
+  /* Run 41 hotfix — ROOT CAUSE of the "missing Push Notifications
+     section": translations.js exposes window.I18N; there is NO window.I
+     (admin.js / main.js alias it privately inside their IIFEs). The
+     previous code referenced window.I, so render() bailed silently and
+     the whole section stayed blank in the real admin panel. */
+  function i18n() { return (typeof window.I18N === 'object' && window.I18N) ? window.I18N : null; }
+
   function q(id) { return document.getElementById(id); }
   function esc(s) {
     return String(s === null || s === undefined ? '' : s)
@@ -42,7 +49,7 @@
   }
   function toast(msg, kind) { try { window.UI.toast(msg, kind || 'info'); } catch (e) { /* noop */ } }
   function fmtWhen(v) {
-    try { return window.I && window.I.fmtDateTime ? window.I.fmtDateTime(v) : String(v || ''); }
+    try { return (i18n() && i18n().fmtDateTime) ? i18n().fmtDateTime(v) : String(v || ''); }
     catch (e) { return String(v || ''); }
   }
 
@@ -52,7 +59,10 @@
 
   var state = {
     me: null, token: null, global: false, admins: [], prefs: {}, subs: [],
-    failed: [], sessionToken: null, messagingReady: false, busy: false, timer: null
+    failed: [], sessionToken: null, messagingReady: false, busy: false, timer: null,
+    /* Run 41 hotfix: the section must ALWAYS be visible with an HONEST
+       state — never a blank mount. loading -> loaded | demo | error. */
+    loaded: false, demo: false, error: null
   };
 
   /* ---------- configuration / environment guards ---------- */
@@ -120,15 +130,15 @@
   /* ---------- connect this device (explicit user action only) ---------- */
   function connect() {
     if (state.busy) return;
-    if (!httpsOk()) { toast(window.I.t('ad_push_need_https'), 'error'); return; }
-    if (!isConfigured()) { toast(window.I.t('ad_push_not_configured'), 'error'); return; }
-    if (!window.Notification) { toast(window.I.t('ad_push_need_https'), 'error'); return; }
+    if (!httpsOk()) { toast(i18n().t('ad_push_need_https'), 'error'); return; }
+    if (!isConfigured()) { toast(i18n().t('ad_push_not_configured'), 'error'); return; }
+    if (!window.Notification) { toast(i18n().t('ad_push_need_https'), 'error'); return; }
     state.busy = true;
     var btn = q('push-connect');
-    if (btn) { btn.disabled = true; btn.textContent = window.I.t('ad_push_connecting'); }
+    if (btn) { btn.disabled = true; btn.textContent = i18n().t('ad_push_connecting'); }
     window.Notification.requestPermission().then(function (p) {
       if (p !== 'granted') {
-        toast(window.I.t('ad_push_perm_denied'), 'error');
+        toast(i18n().t('ad_push_perm_denied'), 'error');
         restore();
         return;
       }
@@ -142,26 +152,26 @@
         state.token = token;
         return window.DB.admin.pushRegisterDevice(deviceLabel(), token, platformOf(), navigator.userAgent);
       }).then(function () {
-        toast(window.I.t('ad_push_connected'), 'ok');
+        toast(i18n().t('ad_push_connected'), 'ok');
         return refresh();
       }).catch(function (err) {
         var msg = String((err && err.message) || '');
-        toast(/demo/.test(msg) ? window.I.t('ad_push_not_configured') : (msg || window.I.t('error_generic')), 'error');
+        toast(/demo/.test(msg) ? i18n().t('ad_push_not_configured') : (msg || i18n().t('error_generic')), 'error');
       }).then(restore);
     }).catch(function () {
-      toast(window.I.t('ad_push_perm_denied'), 'error');
+      toast(i18n().t('ad_push_perm_denied'), 'error');
       restore();
     });
     function restore() {
       state.busy = false;
-      if (btn) { btn.disabled = false; btn.textContent = window.I.t('ad_push_connect'); }
+      if (btn) { btn.disabled = false; btn.textContent = i18n().t('ad_push_connect'); }
     }
   }
 
   /* ---------- worker nudge (admin panel: manual + poll) ---------- */
   function processQueue(silent) {
     if (String(window.BLUSH_CONFIG && window.BLUSH_CONFIG.SUPABASE_URL || '') === '') {
-      if (!silent) toast(window.I.t('ad_push_not_configured'), 'error');
+      if (!silent) toast(i18n().t('ad_push_not_configured'), 'error');
       return Promise.resolve();
     }
     return window.DB.admin.getSession().then(function (s) {
@@ -174,7 +184,7 @@
       if (!res.ok && !silent) throw new Error('worker ' + res.status);
       return res.json().catch(function () { return {}; });
     }).then(function (out) {
-      if (!silent) toast(window.I.t('ad_push_processed') + (out && typeof out.processed === 'number' ? ' (' + out.processed + ')' : ''), 'ok');
+      if (!silent) toast(i18n().t('ad_push_processed') + (out && typeof out.processed === 'number' ? ' (' + out.processed + ')' : ''), 'ok');
       return out;
     }).catch(function (err) {
       if (!silent) toast(String((err && err.message) || err), 'error');
@@ -185,12 +195,26 @@
   /* ---------- data ---------- */
   function refresh() {
     var db = window.DB;
-    if (!db || !db.admin) return Promise.resolve();
+    if (!db || !db.admin) {
+      state.error = 'database module missing (supabase-client.js not loaded)';
+      state.loaded = true;
+      render();
+      return;
+    }
     return db.admin.getSession().then(function (s) {
       state.sessionToken = s && s.access_token ? s.access_token : null;
       state.me = s && s.user ? s.user.id : null;
       var client = db.admin.getClient();
-      if (!client) return null;
+      if (!client) {
+        /* Run 41 hotfix: DEMO mode (no Supabase configured) — render the
+           section with an honest "not connected" message instead of
+           leaving the mount blank. No fake devices, no fake statuses. */
+        state.demo = true;
+        state.error = null;
+        state.loaded = true;
+        render();
+        return;
+      }
       return Promise.all([
         db.getSettings().catch(function () { return {}; }),
         client.from('admin_users').select('id,email,display_name').order('created_at').then(function (r) { return r.error ? [] : (r.data || []); }),
@@ -204,9 +228,20 @@
         (res[2] || []).forEach(function (p) { state.prefs[p.admin_user_id] = p; });
         state.subs = res[3];
         state.failed = res[4];
+        state.demo = false;
+        state.error = null;
+        state.loaded = true;
         if (window.BBPush) window.BBPush.render();
+      }).catch(function (err) {
+        state.error = String((err && err.message) || err || 'settings query failed');
+        state.loaded = true;
+        render();
       });
-    }).catch(function () { /* demo mode etc. */ });
+    }).catch(function (err) {
+      state.error = String((err && err.message) || err || 'connection failed');
+      state.loaded = true;
+      render();
+    });
   }
 
   function mySubscription() {
@@ -230,19 +265,62 @@
   /* ---------- render ---------- */
   function card(inner) { return '<div class="adm-card">' + inner + '</div>'; }
   function statusPill(active) {
-    return '<span class="push-pill' + (active ? ' ok' : '') + '">' + (active ? window.I.t('ad_push_connected') : window.I.t('ad_push_disconnected')) + '</span>';
+    return '<span class="push-pill' + (active ? ' ok' : '') + '">' + (active ? i18n().t('ad_push_connected') : i18n().t('ad_push_disconnected')) + '</span>';
+  }
+  function sectionTitle() {
+    return '<div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + esc(i18n().t('ad_push_h')) + '</h2>' +
+      '<button type="button" class="btn btn-primary btn-sm" id="push-process">' + esc(i18n().t('ad_push_process')) + '</button></div>';
   }
 
+  /* Run 41 hotfix: render() NEVER leaves the mount blank — it always
+     paints the section title plus an honest state (loading / demo /
+     error / full UI), and a render bug itself surfaces as an error
+     card instead of silence. */
   function render() {
     var host = q('push-mount');
-    if (!host || !window.I || !window.I.t) return;
-    var T = window.I.t.bind(window.I);
-    var configured = isConfigured();
+    if (!host || !i18n()) return;
+    try {
+      renderInto(host);
+    } catch (e) {
+      host.innerHTML = card(
+        sectionTitle() +
+        '<p class="hint mb-2" style="color:var(--danger)">' + esc(String((e && e.message) || e)) + '</p>');
+      try { wire(); } catch (e2) { /* title/process button still wired */ }
+    }
+  }
+
+  function renderInto(host) {
+    var T = i18n().t.bind(i18n());
     var html = '';
 
+    /* state cards — always visible, honest content only */
+    if (state.error) {
+      host.innerHTML = card(
+        sectionTitle() +
+        '<p class="hint mb-2">' + esc(T('ad_push_hint')) + '</p>' +
+        '<p class="hint mb-2" style="color:var(--danger)">' + esc(T('ad_push_load_failed')) + ': ' + esc(state.error) + '</p>');
+      wire();
+      return;
+    }
+    if (state.demo) {
+      host.innerHTML = card(
+        sectionTitle() +
+        '<p class="hint mb-2">' + esc(T('ad_push_hint')) + '</p>' +
+        '<p class="hint mb-2" style="color:var(--danger)">' + esc(T('ad_push_demo_note')) + '</p>' +
+        '<p class="hint">' + esc(T('ad_push_ios_hint')) + '</p>');
+      wire();
+      return;
+    }
+    if (!state.loaded) {
+      host.innerHTML = card(sectionTitle() + '<p class="hint mb-2">' + esc(T('ad_push_loading')) + '</p>');
+      wire();
+      return;
+    }
+
+    var configured = isConfigured();
+
     html += card(
-      '<div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + esc(T('ad_push_h')) + '</h2>' +
-      '<button type="button" class="btn btn-primary btn-sm" id="push-process">' + esc(T('ad_push_process')) + '</button></div>' +
+      sectionTitle() +
       '<p class="hint mb-2">' + esc(T('ad_push_hint')) + '</p>' +
       switchRow('sw-push-global', T('ad_push_global'), state.global) +
       (!state.global ? '<p class="hint mb-2" style="color:var(--danger)">' + esc(T('ad_push_off_hint')) + '</p>' : '') +
@@ -324,9 +402,13 @@
   function on(id, fn) { var el = q(id); if (el) el.addEventListener('click', fn); }
 
   function wire() {
-    var T = window.I.t.bind(window.I);
-    /* self-managed toggles for push switches */
+    var T = i18n().t.bind(i18n());
+    /* self-managed toggles for push switches — EXCEPT the global master
+       switch, whose save handler manages the class itself (a self-toggle
+       plus the handler would cancel out and the switch could never turn
+       OFF — caught by the Run 41 browser test). */
     document.querySelectorAll('#push-mount .push-switch').forEach(function (sw) {
+      if (sw.id === 'sw-push-global') return;
       sw.addEventListener('click', function () { sw.classList.toggle('on'); });
     });
     on('sw-push-global', function () {
@@ -361,7 +443,7 @@
     });
     document.querySelectorAll('#push-mount .push-disconnect').forEach(function (b) {
       b.addEventListener('click', function () {
-        window.UI.confirm({ title: T('ad_push_disconnect'), text: T('ad_push_confirm_disconnect'), okLabel: T('ad_push_disconnect'), cancelLabel: T('error_generic') })
+        window.UI.confirm({ title: T('ad_push_disconnect'), text: T('ad_push_confirm_disconnect'), okLabel: T('ad_push_disconnect'), danger: true })
           .then(function (ok) {
             if (!ok) return;
             var client = window.DB.admin.getClient();
@@ -377,7 +459,7 @@
       });
     });
     on('push-disconnect-all', function () {
-      window.UI.confirm({ title: T('ad_push_disconnect_all'), text: T('ad_push_confirm_disconnect_all'), okLabel: T('ad_push_disconnect_all'), cancelLabel: T('error_generic') })
+        window.UI.confirm({ title: T('ad_push_disconnect_all'), text: T('ad_push_confirm_disconnect_all'), okLabel: T('ad_push_disconnect_all'), danger: true })
         .then(function (ok) {
           if (!ok) return;
           return window.DB.admin.pushRevokeOwn().then(function () { refresh(); });
@@ -413,6 +495,9 @@
   window.BBPush = {
     init: function (mountId) {
       if (!q(mountId)) return;
+      /* Run 41 hotfix: paint the section IMMEDIATELY (loading state) so
+         the section is visible even while data loads — then refresh. */
+      render();
       refresh();
       if (!state.timer) {
         state.timer = setInterval(function () {

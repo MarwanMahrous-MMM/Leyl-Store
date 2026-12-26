@@ -3805,14 +3805,21 @@
       qa('.switch', host).forEach(function (sw) {
         sw.addEventListener('click', function () { sw.classList.toggle('on'); });
       });
-      /* ---------- Run 40: push notifications settings section ----------
+      /* ---------- Run 40/41: push notifications settings section ----------
          Self-contained module (admin-push.js): global master switch,
          per-admin event preferences (row-scoped saves), device list,
          connect/test/disconnect, failed-event retry. Its switches use
          their own .push-switch class, so this generic wiring never
-         double-toggles them. */
-      if (document.getElementById('push-mount') && window.BBPush) {
+         double-toggles them. Run 41: if the module itself is missing
+         (partial upload / file skew), show a visible warning instead
+         of a silent blank section. */
+      var pushMountEl = document.getElementById('push-mount');
+      if (pushMountEl && window.BBPush) {
         window.BBPush.init('push-mount');
+      } else if (pushMountEl) {
+        pushMountEl.innerHTML =
+          '<div class="adm-card"><h2>' + esc(I.t('ad_push_h')) + '</h2>' +
+          '<p class="hint" style="color:var(--danger)">' + esc(I.t('ad_push_module_missing')) + '</p></div>';
       }
       /* ---------- Run 18: shared save helpers ---------- */
       /* Root-cause fix (Run 18): errors are ALWAYS Error objects — the
