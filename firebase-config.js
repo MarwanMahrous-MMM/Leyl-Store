@@ -22,10 +22,11 @@
    (self === window) and inside sw.js via importScripts.
    ============================================================ */
 self.FIREBASE_CONFIG = {
-  apiKey: '',
-  authDomain: '',
-  projectId: '',
-  messagingSenderId: '',
-  appId: ''
+  apiKey: 'AIzaSyCxeRL20XBVpcp98nrVSPtAQ2yQaPiobWI',
+  authDomain: 'khayal-shop-eg.firebaseapp.com',
+  projectId: 'khayal-shop-eg',
+  messagingSenderId: '358311872161',
+  appId: '1:358311872161:web:06ba55faf5222267f8d2e0'
 };
-self.FIREBASE_VAPID_KEY = '';
+self.FIREBASE_VAPID_KEY = 'BHoI0RFG9pdTv61kC8VvAWuSYw-jQYBMdRwwJxlriz0CAc7yVF2zxFv3w89wuX4LEnj1z6F7HcJJVZQpx3qZcSI';
+
