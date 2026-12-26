@@ -1,5 +1,5 @@
 /* ============================================================
-   Blush Beauty — admin.js
+   Khayal — admin.js
    Secure admin dashboard on Supabase Auth + RLS.
    - No public registration; accounts are created in Supabase
      and authorized via the admin_users table (server-checked).
@@ -325,7 +325,10 @@
   function renderLogin(prefillError) {
     app.innerHTML =
       '<div class="adm-login-wrap"><div class="adm-login-card">' +
-      '<div class="brand"><span class="brand-main">BLUSH</span><span class="brand-sub">BEAUTY</span></div>' +
+      /* Run 37: the admin panel identifies the CURRENT business — Khayal /
+         خيال (the old BLUSH/BEAUTY wordmark is gone; brand-sub-ar keeps
+         the Arabic sub readable: letter-spacing disabled for Arabic). */
+      '<div class="brand"><span class="brand-main">KHAYAL</span><span class="brand-sub brand-sub-ar">خيال</span></div>' +
       '<h1>' + I.t('ad_login_title') + '</h1>' +
       '<p class="sub">' + I.t('ad_login_sub') + '</p>' +
       (prefillError ? '<div class="adm-login-error">' + UI.icon('alert', 16) + '<span>' + esc(prefillError) + '</span></div>' : '<div class="adm-login-error" id="login-error" hidden></div>') +
@@ -423,7 +426,7 @@
       (state.preview ? '<div class="adm-preview-banner">' + UI.icon('info', 15) + '<span>' + I.t('ad_preview_banner') + '</span></div>' : '') +
       '<div class="adm-shell">' +
       '<aside class="adm-side" id="adm-side">' +
-      '<div class="adm-brand"><span class="brand-main">BLUSH</span><span class="brand-sub">BEAUTY</span><p>' + I.t('ad_login_sub') + '</p></div>' +
+      '<div class="adm-brand"><span class="brand-main">KHAYAL</span><span class="brand-sub brand-sub-ar">خيال</span><p>' + I.t('ad_login_sub') + '</p></div>' +
       '<nav class="adm-nav" id="adm-nav"></nav>' +
       '<div class="adm-side-foot">' +
       '<a href="index.html" target="_blank" rel="noopener">' + UI.icon('external', 16) + I.t('ad_view_site') + '</a>' +
@@ -2915,7 +2918,14 @@
               '<td>' + esc(o.full_name) + '<div class="t-sub num">' + esc(o.phone) + '</div></td>' +
               '<td>' + I.fmtDateTime(o.created_at) + '</td>' +
               '<td>' + statusPill(o.status) + '</td>' +
-              '<td>' + payPill(o.payment_status) + '</td>' +
+              '<td>' + payPill(o.payment_status) + '<div class="t-sub">' + (o.payment_method === 'cod' ? I.t('cf_cod_label') : o.payment_method === 'instapay' ? I.t('pay_instapay') : esc(o.payment_method)) + '</div>' +
+               /* Run 37: deposit split for COD orders created while the
+                  optional feature is enabled — read-only, real stored
+                  amounts; historical orders (and any order placed with
+                  the feature off) never show this line. */
+               (o.payment_method === 'cod' && o.cod_deposit_required
+                 ? '<div class="t-sub">' + I.t('ad_orders_cod_deposit', { m: money(o.cod_deposit_amount), m2: money(o.cod_remaining_amount) }) + '</div>'
+                 : '') + '</td>' +
               '<td class="num-cell"><b>' + money(o.total) + '</b></td>' +
               '<td><div class="row-actions"><button type="button" class="icon-sm" data-open="' + esc(o.id) + '" aria-label="' + I.t('ad_order_details') + '">' + UI.icon('eye', 15) + '</button></div></td>' +
               '</tr>';
@@ -2974,18 +2984,48 @@
         '<p class="adm-section-title">' + I.t('ad_purchased') + '</p>' +
         '<div class="od-items">' + (itemsHtml || '<p class="muted">' + I.t('ad_none') + '</p>') + '</div>' +
         '<div class="od-kv mt-2"><span>' + I.t('cart_subtotal') + '</span><b class="num">' + money(order.subtotal) + '</b></div>' +
-        '<div class="od-kv"><span>' + I.t('cart_shipping') + '</span><b class="num">' + money(order.shipping_fee) + '</b></div>' +
-        '<div class="od-kv"><span>' + I.t('co_total') + '</span><b class="num">' + money(order.total) + '</b></div>' +
+        '<div class="od-kv"><span>' + I.t('cart_shipping') + '</span><b class="num" id="od-fee-cur">' + money(order.shipping_fee) + '</b></div>' +
+        '<div class="od-kv"><span>' + I.t('co_total') + '</span><b class="num" id="od-total-cur">' + money(order.total) + '</b></div>' +
+        /* Run 39: per-order delivery fee override — the recalculation
+           (Final Total = Subtotal − Discount + Fee) runs SERVER-SIDE in
+           admin_update_order_delivery_fee; the browser sends the fee
+           only, and success is shown only after Supabase confirms. */
+        '<div class="mt-1">' +
+        '<label class="t-sub">' + I.t('ad_od_fee_h') + '</label>' +
+        '<div style="display:flex;gap:8px;align-items:center;margin-top:4px">' +
+        '<input class="input is-ltr num" id="od-fee" inputmode="decimal" style="max-width:140px" value="' + Number(order.shipping_fee) + '">' +
+        '<button type="button" class="btn btn-outline btn-sm" id="od-fee-save">' + I.t('ad_od_fee_apply') + '</button>' +
+        '</div>' +
+        '<p class="hint" id="od-fee-msg"></p>' +
+        '</div>' +
         '</div>' +
         '</div>' +
 
-        /* Run 29: the deposit/remaining verification section was removed
-           with the mandatory deposit system. The order keeps its
-           payment method + overall payment status. */
+        /* Run 39: the deposit snapshot (historical — the percentage was
+           frozen at order time and is NEVER recalculated) + the payment
+           screenshot (PRIVATE payment-proofs bucket, signed-URL viewing
+           for admins only) + manual verification. */
         '<div class="od-payment mt-3">' +
         '<div class="od-kv"><span>' + I.t('tr_payment') + '</span><b>' +
-        (order.payment_method === 'cod' ? I.t('cf_cod_label') : esc(order.payment_method)) +
+        (order.payment_method === 'cod' ? I.t('cf_cod_label')
+          : order.payment_method === 'instapay' ? I.t('pay_instapay') /* Run 36 */
+          : esc(order.payment_method)) +
         '</b> ' + pill(I.t(I.payKey(order.payment_status)), order.payment_status === 'paid' ? 'pill-ok' : '') + '</div>' +
+        (order.cod_deposit_required
+          ? '<div class="od-kv"><span>' + I.t('cd_summary_deposit') + (order.cod_deposit_percent ? ' \u00b7 ' + order.cod_deposit_percent + '%' : '') + '</span><b class="num">' + money(order.cod_deposit_amount) + '</b></div>' +
+            '<div class="od-kv"><span>' + I.t('cd_summary_remaining') + '</span><b class="num" id="od-rem-cur">' + money(order.cod_remaining_amount) + '</b></div>'
+          : '') +
+        '<p class="adm-section-title mt-2">' + I.t('ad_od_proof_h') + '</p>' +
+        (order.payment_proof_path
+          ? '<div class="od-kv"><span>' + I.t('ad_od_proof_uploaded_at') + '</span><b>' + I.fmtDateTime(order.payment_proof_uploaded_at) + '</b></div>' +
+            '<div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">' +
+            '<button type="button" class="btn btn-outline btn-sm" id="od-proof-view">' + I.t('ad_od_proof_view') + '</button>' +
+            '<button type="button" class="btn btn-danger btn-sm" id="od-proof-delete">' + I.t('ad_od_proof_delete') + '</button>' +
+            '</div>' +
+            (order.payment_status !== 'paid'
+              ? '<div style="margin-top:6px"><button type="button" class="btn btn-primary btn-sm" id="od-verify">' + I.t('ad_od_verify') + '</button></div>'
+              : '')
+          : '<p class="muted">' + I.t('ad_od_proof_none') + '</p>') +
         '</div>' +
 
         '<div class="adm-form-grid g3 mt-3">' +
@@ -3002,6 +3042,7 @@
         '</div>' +
         (order.status === 'cancelled' ? '<div class="cancelled-panel mt-1">' + UI.icon('info', 16) + '<span>' + I.t('ad_restocked_note') + '</span></div>' : '') +
         '<div class="adm-modal-footer">' +
+        '<button type="button" class="btn btn-outline" id="od-wa">' + UI.icon('whatsapp', 15) + ' ' + I.t('ad_od_wa') + '</button>' +
         (order.status !== 'cancelled' ? '<button type="button" class="btn btn-danger" id="od-cancel">' + I.t('ad_cancel_order') + '</button>' : '') +
         '<button type="button" class="btn btn-primary" id="od-save">' + I.t('ad_save') + '</button>' +
         '</div>', true);
@@ -3034,6 +3075,162 @@
           btn.disabled = false;
           UI.toast(err.message || I.t('error_generic'), 'error');
         });
+      });
+
+      /* ---------- Run 39: per-order delivery fee (server RPC) ---------- */
+      var feeBtn = q('#od-fee-save', m.body);
+      if (feeBtn) feeBtn.addEventListener('click', function () {
+        if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
+        var fm = q('#od-fee-msg', m.body);
+        var fee = Number(String(q('#od-fee', m.body).value).replace(/,/g, '.').trim());
+        if (!isFinite(fee) || fee < 0) {
+          fm.textContent = I.t('ad_od_fee_invalid');
+          return;
+        }
+        var btn = this;
+        btn.disabled = true;
+        DB.admin.updateDeliveryFee(order.id, fee).then(function (res) {
+          if (!res || !res.ok) throw new Error('update failed');
+          order.shipping_fee = res.new_delivery_fee;
+          order.total = res.new_total;
+          if (res.cod_deposit_required) order.cod_remaining_amount = res.new_remaining;
+          q('#od-fee-cur', m.body).textContent = money(res.new_delivery_fee);
+          q('#od-total-cur', m.body).textContent = money(res.new_total);
+          var remEl = q('#od-rem-cur', m.body);
+          if (remEl && res.cod_deposit_required) remEl.textContent = money(res.new_remaining);
+          var msg = I.t('ad_od_fee_ok', { a: money(res.old_delivery_fee), b: money(res.new_delivery_fee), c: money(res.new_total) });
+          if (res.cod_deposit_required && Number(res.old_remaining) !== Number(res.new_remaining)) {
+            msg += ' ' + I.t('ad_od_fee_remaining', { a: money(res.old_remaining), b: money(res.new_remaining) });
+          }
+          if (res.payment_proof_path) {
+            msg += ' ' + I.t('ad_od_fee_proof_warn', { a: money(res.old_total) });
+          }
+          fm.textContent = msg;
+          UI.toast(I.t('ad_od_fee_ok', { a: money(res.old_delivery_fee), b: money(res.new_delivery_fee), c: money(res.new_total) }), 'ok');
+          cache.orders = null;
+          btn.disabled = false;
+        }).catch(function (err) {
+          btn.disabled = false;
+          fm.textContent = err.message || I.t('error_generic');
+          UI.toast(err.message || I.t('error_generic'), 'error');
+        });
+      });
+
+      /* ---------- Run 39: screenshot view (signed URL, admins only) ---------- */
+      var proofView = q('#od-proof-view', m.body);
+      if (proofView) proofView.addEventListener('click', function () {
+        proofView.disabled = true;
+        DB.admin.paymentProofUrl(order.payment_proof_path, 300).then(function (url) {
+          proofView.disabled = false;
+          if (!url) throw new Error('no-url');
+          window.open(url, '_blank', 'noopener');
+        }).catch(function () {
+          proofView.disabled = false;
+          UI.toast(I.t('ad_od_proof_view_fail'), 'error');
+        });
+      });
+
+      /* ---------- Run 39: manual screenshot deletion ----------
+         Storage object first (admin-scoped DELETE policy, the order's
+         OWN path only), then the reference via the RPC. Success is
+         shown ONLY after Supabase confirms BOTH; on failure the
+         reference is retained and a meaningful error appears. The
+         bucket itself, other buckets and other orders' files are
+         unreachable by design. */
+      var proofDel = q('#od-proof-delete', m.body);
+      if (proofDel) proofDel.addEventListener('click', function () {
+        UI.confirm({
+          title: I.t('ad_od_proof_delete'),
+          text: I.t('ad_od_proof_delete_confirm'),
+          okLabel: I.t('ad_od_proof_delete'),
+          danger: true
+        }).then(function (go) {
+          if (!go) return;
+          if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
+          proofDel.disabled = true;
+          DB.admin.deleteProofObject(order.payment_proof_path).then(function () {
+            return DB.admin.clearPaymentProof(order.id);
+          }).then(function () {
+            order.payment_proof_path = null;
+            order.payment_proof_uploaded_at = null;
+            cache.orders = null;
+            UI.toast(I.t('ad_od_proof_deleted'), 'ok');
+            m.close();
+            onDone && onDone();
+          }).catch(function (err) {
+            proofDel.disabled = false;
+            UI.toast(err && err.message ? err.message : I.t('ad_od_proof_delete_fail'), 'error');
+          });
+        });
+      });
+
+      /* ---------- Run 39: mark verified after inspecting the proof ---------- */
+      var verifyBtn = q('#od-verify', m.body);
+      if (verifyBtn) verifyBtn.addEventListener('click', function () {
+        UI.confirm({
+          title: I.t('ad_od_verify'),
+          text: I.t('ad_od_verify_confirm'),
+          okLabel: I.t('ad_od_verify')
+        }).then(function (go) {
+          if (!go) return;
+          if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
+          verifyBtn.disabled = true;
+          sb.from('orders').update({ payment_status: 'paid' }).eq('id', order.id).then(function (res) {
+            if (res.error) throw res.error;
+            order.payment_status = 'paid';
+            cache.orders = null;
+            UI.toast(I.t('ad_od_verify_done'), 'ok');
+            m.close();
+            onDone && onDone();
+          }).catch(function (err) {
+            verifyBtn.disabled = false;
+            UI.toast(err.message || I.t('error_generic'), 'error');
+          });
+        });
+      });
+
+      /* ---------- Run 39: WhatsApp confirmation from SAVED order data ----------
+         Store name, order number, items (with shade snapshots), subtotal,
+         discount, delivery fee, final total, method — and the deposit /
+         remaining split ONLY when it applies. Arabic orders build the
+         Arabic message with Arabic product names; the customer's phone
+         gets the Egyptian international format. */
+      q('#od-wa', m.body).addEventListener('click', function () {
+        var L = [];
+        L.push(I.t('wa_cf_hello', { name: order.full_name }));
+        L.push('');
+        L.push(I.t('wa_cf_confirmed', { num: order.order_number }));
+        L.push('');
+        L.push(I.t('wa_cf_items_h'));
+        (items || []).forEach(function (it) {
+          var nm = I.lang === 'ar' ? (it.product_name_ar || it.product_name_en) : (it.product_name_en || it.product_name_ar);
+          var lineTxt = nm + ' \u00d7 ' + it.quantity;
+          if (it.shade_number !== null && it.shade_number !== undefined) {
+            var sname = I.lang === 'ar' ? (it.shade_name_ar || it.shade_name_en) : (it.shade_name_en || it.shade_name_ar);
+            lineTxt += ' (' + I.t('shade_numbered', { n: it.shade_number }) + (sname ? ' \u2014 ' + sname : '') + ')';
+          }
+          L.push(lineTxt);
+        });
+        L.push('');
+        L.push(I.t('wa_cf_sub') + ': ' + money(order.subtotal));
+        if (Number(order.coupon_discount) > 0) {
+          L.push(I.t('wa_cf_disc') + ': ' + money(order.coupon_discount));
+        }
+        L.push(I.t('wa_cf_fee') + ': ' + money(order.shipping_fee));
+        L.push('*' + I.t('wa_cf_total') + ': ' + money(order.total) + '*');
+        L.push('');
+        L.push(I.t('wa_cf_method') + ': ' + (order.payment_method === 'cod' ? I.t('cf_cod_label')
+          : order.payment_method === 'instapay' ? I.t('pay_instapay') : order.payment_method));
+        if (order.cod_deposit_required && order.cod_deposit_amount != null) {
+          L.push(I.t('wa_cf_deposit', { m: money(order.cod_deposit_amount), m2: money(order.cod_remaining_amount) }));
+        }
+        L.push('');
+        L.push(I.t('wa_cf_thanks'));
+        var intl = String(order.phone || '').replace(/[^0-9]/g, '');
+        if (intl.charAt(0) === '0') intl = '20' + intl.slice(1);
+        var waUrl = 'https://wa.me/' + intl + '?text=' + encodeURIComponent(L.join('\n'));
+        try { window.open(waUrl, '_blank', 'noopener'); }
+        catch (e) { UI.toast(I.t('error_generic'), 'error'); }
       });
 
       var cancelBtn = q('#od-cancel', m.body);
@@ -3289,6 +3486,10 @@
     Promise.all([loadSettingsAll(), loadCategories()]).then(function (res) {
       var data = res[0], catRows = res[1] || [];
       var s = data.settings, hp = data.homepage, banners = data.banners;
+      /* Run 40: InstaPay contact mode — anything unexpected falls back
+         safely to the existing address behavior (pre-migration DBs and
+         tampered values included). */
+      var payMode = (s && s.instapay_pay_mode === 'link') || (s && s.instapay_pay_mode === 'phone') ? s.instapay_pay_mode : 'address';
       var f = function (id) { return 'st-' + id; };
       var oldLogoUrlFromRender = function (s2) { return (s2 && s2.logo_url) || ''; };
 
@@ -3404,6 +3605,59 @@
         '<input class="input is-ltr" id="st-shipping" inputmode="decimal" value="' + esc(s.shipping_fee) + '"></div>' +
         '</div>' +
 
+        /* ---------- Run 36: InstaPay payment settings (OPTIONAL method) ----------
+           Full-amount transfer method — NOT the removed mandatory-deposit
+           system. Saving uses the shared verified-save helpers; a database
+           without the instapay_* columns shows the migration hint above
+           and the column-fallback keeps other sections unaffected. */
+        '<div class="adm-card"><div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + I.t('ad_set_instapay_h') + '</h2>' +
+        '<button type="button" class="btn btn-primary btn-sm b-save" id="st-save-instapay">' + I.t('ad_set_save_changes') + '</button></div>' +
+        '<p class="hint mb-2">' + I.t('ad_set_instapay_hint') + '</p>' +
+        (!state.preview && s.instapay_enabled === undefined
+          ? '<p class="hint mb-2" style="color:var(--danger)">' + I.t('ad_set_migration_missing_ip') + '</p>'
+          : '') +
+        (!state.preview && s.instapay_pay_mode === undefined
+          ? '<p class="hint mb-2" style="color:var(--danger)">' + I.t('ad_set_migration_missing_ip40') + '</p>'
+          : '') +
+        '<p class="hint mb-2" id="st-err-note-instapay" style="color:var(--danger)"></p>' +
+        switchRow('sw-instapay', I.t('ad_set_instapay_enable'), s.instapay_enabled === true) +
+        /* Run 40: contact mode selector — address (existing) | payment link | phone */
+        '<div class="field mt-2"><label>' + I.t('ad_set_instapay_mode') + '</label>' +
+        '<div class="seg" id="ipay-mode" role="group">' +
+        '<button type="button" class="seg-btn' + (payMode === 'address' ? ' active' : '') + '" data-mode="address">' + I.t('ad_set_instapay_mode_address') + '</button>' +
+        '<button type="button" class="seg-btn' + (payMode === 'link' ? ' active' : '') + '" data-mode="link">' + I.t('ad_set_instapay_mode_link') + '</button>' +
+        '<button type="button" class="seg-btn' + (payMode === 'phone' ? ' active' : '') + '" data-mode="phone">' + I.t('ad_set_instapay_mode_phone') + '</button>' +
+        '</div>' +
+        '<p class="hint mt-1">' + I.t('ad_set_instapay_mode_hint') + '</p></div>' +
+        '<div class="adm-form-grid g2 mt-2">' +
+        field(f('ip-address'), I.t('ad_set_instapay_address'), s.instapay_address, 'ltr') +
+        field(f('ip-holder'), I.t('ad_set_instapay_holder'), s.instapay_holder) +
+        field(f('ip-link'), I.t('ad_set_instapay_link'), s.instapay_link, 'ltr') +
+        field(f('ip-phone'), I.t('ad_set_instapay_phone'), s.instapay_phone, 'ltr') +
+        '</div>' +
+        field(f('ip-instr-en'), I.t('ad_set_instapay_en'), s.instapay_instructions_en) +
+        field(f('ip-instr-ar'), I.t('ad_set_instapay_ar'), s.instapay_instructions_ar, 'rtl') +
+        '</div>' +
+
+        /* ---------- Run 37: optional 30% COD deposit (own card, own
+           save button — it can never be flipped by saving another
+           section). OFF by default; the percentage is displayed
+           read-only (fixed at 30, guarded by a DB CHECK). Applies to
+           COD orders only; InstaPay stays full-amount. */
+        '<div class="adm-card"><div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + I.t('ad_set_cod_h') + '</h2>' +
+        '<button type="button" class="btn btn-primary btn-sm b-save" id="st-save-cod-deposit">' + I.t('ad_set_save_changes') + '</button></div>' +
+        '<p class="hint mb-2">' + I.t('ad_set_cod_hint') + '</p>' +
+        (!state.preview && s.cod_deposit_enabled === undefined
+          ? '<p class="hint mb-2" style="color:var(--danger)">' + I.t('ad_set_migration_missing_cd') + '</p>'
+          : '') +
+        '<p class="hint mb-2" id="st-err-note-cod-deposit" style="color:var(--danger)"></p>' +
+        switchRow('sw-cod-deposit', I.t('ad_set_cod_enable'), s.cod_deposit_enabled === true) +
+        '<div class="adm-form-grid g2 mt-2">' +
+        field(f('cod-pct'), I.t('ad_set_cod_pct'), String(s.cod_deposit_percentage === undefined ? 30 : s.cod_deposit_percentage), 'ltr', 'text') +
+        '</div>' +
+        '<p class="hint mt-1">' + I.t('ad_set_cod_pct_note') + '</p>' +
+        '</div>' +
+
         '<div class="adm-card"><div class="flex-between" style="gap:10px;flex-wrap:wrap"><h2 style="margin:0">' + I.t('ad_set_ribbon') + '</h2>' +
         '<button type="button" class="btn btn-primary btn-sm b-save" id="st-save-ribbon">' + I.t('ad_set_save_changes') + '</button></div>' +
         '<p class="hint mb-2">' + I.t('ad_set_ribbon_hint') + '</p>' +
@@ -3440,6 +3694,11 @@
         '</div></div>' +
         '<p class="hint mt-1">' + I.t('ad_share_preview_note') + '</p>' +
         '</div>' +
+
+        /* ---------- Run 40: push notifications (free FCM, outbox) ----------
+           Rendered by admin-push.js — global switch, per-admin event
+           preferences, device list, connect/test/disconnect, retries. */
+        '<div id="push-mount" class="mt-2"></div>' +
 
         '<div class="adm-card"><h2>' + I.t('ad_set_home') + '</h2>' +
         '<div class="adm-form-grid g2">' +
@@ -3546,6 +3805,15 @@
       qa('.switch', host).forEach(function (sw) {
         sw.addEventListener('click', function () { sw.classList.toggle('on'); });
       });
+      /* ---------- Run 40: push notifications settings section ----------
+         Self-contained module (admin-push.js): global master switch,
+         per-admin event preferences (row-scoped saves), device list,
+         connect/test/disconnect, failed-event retry. Its switches use
+         their own .push-switch class, so this generic wiring never
+         double-toggles them. */
+      if (document.getElementById('push-mount') && window.BBPush) {
+        window.BBPush.init('push-mount');
+      }
       /* ---------- Run 18: shared save helpers ---------- */
       /* Root-cause fix (Run 18): errors are ALWAYS Error objects — the
          Run 17 handler threw plain strings (dbErr(...)), so the catch
@@ -3695,7 +3963,21 @@
             return { navbar_logo_url: url };
           });
         } else if (navRemove && oldNavLogo) {
-          preNav = Promise.resolve({ navbar_logo_url: null });
+          /* Run 38 FIX (the "null value in column navbar_logo_url …
+             violates not-null constraint" error): the removal payload
+             sent SQL NULL, but site_settings.navbar_logo_url is
+             `text NOT NULL DEFAULT ''` (added by "NO PUBLISH Migration -
+             Khayal Brand Defaults and Navbar Logo.sql"), so PostgREST
+             rejected the whole save. The brand logo_url removal kept
+             working only because that older column IS nullable — the bug
+             was specific to the navbar column's NOT NULL constraint.
+             The architecture's empty-value representation is the EMPTY
+             STRING: it is the column's own default, brandSlotHtml()
+             renders the exact text wordmark for any falsy value, and the
+             favicon falls back to the generated initial. '' also passes
+             verifySection (both sides normalize to '') and the refcounted
+             removeIfUnreferenced storage cleanup below is unchanged. */
+          preNav = Promise.resolve({ navbar_logo_url: '' });
         } else {
           preNav = Promise.resolve(null);
         }
@@ -3884,6 +4166,91 @@
           return verifySection('site_settings', submitted, CONTACT_KEYS);
         }).then(function () {
           saveSuccess(host, ['email','phone','wa','ig','wa-msg-en','wa-msg-ar','hours']);
+        }).catch(function (err) {
+          saveFail(btn, err, errNote);
+        });
+      });
+
+      /* ---------- InstaPay section: dedicated Save Changes (Run 36) ---------- */
+      /* Run 40: InstaPay contact mode segmented control (single choice). */
+      document.querySelectorAll('#ipay-mode .seg-btn').forEach(function (b) {
+        b.addEventListener('click', function () {
+          document.querySelectorAll('#ipay-mode .seg-btn').forEach(function (x) { x.classList.remove('active'); });
+          b.classList.add('active');
+        });
+      });
+      q('#st-save-instapay').addEventListener('click', function () {
+        if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
+        var btn = this, errNote = q('#st-err-note-instapay');
+        btn.disabled = true;
+        btn.textContent = I.t('ad_set_saving');
+        settingsNote(errNote, '');
+        /* Run 40: contact mode + validation — the SELECTED mode must
+           carry a usable value. A database without the Run 40 columns
+           keeps saving exactly the Run 36 fields (new keys omitted
+           safely, no error). */
+        var modeBtn = document.querySelector('#ipay-mode .seg-btn.active');
+        var colsReady = !state.preview && s.instapay_pay_mode !== undefined;
+        var link40 = val(f('ip-link')).trim();
+        var phone40 = val(f('ip-phone')).replace(/[\s-]/g, '').trim();
+        if (colsReady && modeBtn) {
+          var m40 = modeBtn.getAttribute('data-mode');
+          if (m40 === 'link' && !/^https?:\/\/\S+\.\S+/i.test(link40)) {
+            settingsNote(errNote, I.t('ad_set_instapay_err_link'));
+            btn.disabled = false; btn.textContent = I.t('ad_set_save_changes');
+            return;
+          }
+          if (m40 === 'phone' && !/^\+?[0-9]{8,20}$/.test(phone40)) {
+            settingsNote(errNote, I.t('ad_set_instapay_err_phone'));
+            btn.disabled = false; btn.textContent = I.t('ad_set_save_changes');
+            return;
+          }
+        }
+        var submitted = {
+          instapay_enabled: q('#sw-instapay').classList.contains('on'),
+          instapay_address: val(f('ip-address')).trim(),
+          instapay_holder: val(f('ip-holder')).trim(),
+          instapay_instructions_en: val(f('ip-instr-en')),
+          instapay_instructions_ar: val(f('ip-instr-ar'))
+        };
+        if (colsReady && modeBtn) {
+          submitted.instapay_pay_mode = modeBtn.getAttribute('data-mode');
+          submitted.instapay_link = link40;
+          submitted.instapay_phone = val(f('ip-phone')).trim();
+        }
+        var IP_KEYS = Object.keys(submitted);
+        updateWithColumnFallback('site_settings', submitted).then(function (r) {
+          return verifySection('site_settings', submitted, IP_KEYS);
+        }).then(function () {
+          saveSuccess(host, ['ip-address', 'ip-holder', 'ip-instr-en', 'ip-instr-ar', 'sw-instapay', 'ip-link', 'ip-phone']);
+        }).catch(function (err) {
+          saveFail(btn, err, errNote);
+        });
+      });
+
+      /* ---------- Optional 30% COD deposit section: dedicated Save
+         Changes (Run 37). The save sends ONLY cod_deposit_enabled — an
+         unrelated section save can never flip the feature, and the
+         percentage is display-only (fixed at 30, DB CHECK-guarded;
+         create_order recomputes everything server-side anyway). */
+      (function () {
+        var pctInput = document.getElementById(f('cod-pct'));
+        if (pctInput) pctInput.setAttribute('readonly', 'readonly');
+      })();
+      q('#st-save-cod-deposit').addEventListener('click', function () {
+        if (state.preview) { UI.toast(I.t('ad_demo_readonly'), 'info'); return; }
+        var btn = this, errNote = q('#st-err-note-cod-deposit');
+        btn.disabled = true;
+        btn.textContent = I.t('ad_set_saving');
+        settingsNote(errNote, '');
+        var submitted = {
+          cod_deposit_enabled: q('#sw-cod-deposit').classList.contains('on')
+        };
+        var CD_KEYS = Object.keys(submitted);
+        updateWithColumnFallback('site_settings', submitted).then(function (r) {
+          return verifySection('site_settings', submitted, CD_KEYS);
+        }).then(function () {
+          saveSuccess(host, ['sw-cod-deposit', 'cod-pct']);
         }).catch(function (err) {
           saveFail(btn, err, errNote);
         });
@@ -5661,3 +6028,16 @@
     }
   }
 })();
+
+/* ============================================================
+   Run 40: PWA service worker registration (admin push base).
+   Best-effort and silent; logout is NOT hooked — a registered device
+   intentionally keeps receiving background notifications after the
+   admin signs out, until it is disconnected explicitly.
+   ============================================================ */
+try {
+  if ('serviceWorker' in navigator &&
+      (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () { /* noop */ });
+  }
+} catch (e) { /* noop */ }

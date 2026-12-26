@@ -1,5 +1,5 @@
 /* ============================================================
-   Blush Beauty — supabase-client.js
+   Khayal — supabase-client.js
    Single data layer for the whole site.
 
    mode 'supabase' — talks to Supabase (Postgres + Auth + Storage
@@ -826,6 +826,15 @@
         String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0') +
         '-' + String(Math.floor(1000 + Math.random() * 9000));
       var total = Math.round((subtotal + shipping) * 100) / 100;
+      /* Run 37: optional 30% COD deposit — demo mirrors the server rule
+         exactly (COD only, feature-gated by site_settings; amounts
+         computed here exactly like create_order computes them). */
+      var codDeposit = null, codRemaining = null;
+      if (method === 'cod' && DEMO.settings.cod_deposit_enabled === true) {
+        var pct = Number(DEMO.settings.cod_deposit_percentage) || 30;
+        codDeposit = Math.min(Math.round(total * pct / 100 * 100) / 100, total);
+        codRemaining = Math.round((total - codDeposit) * 100) / 100;
+      }
       var order = {
         id: 'demo-' + genUuid(),
         order_number: num,
@@ -844,6 +853,12 @@
         subtotal: subtotal,
         shipping_fee: shipping,
         total: total,
+        cod_deposit_required: codDeposit !== null,
+        cod_deposit_percent: codDeposit !== null ? (Number(DEMO.settings.cod_deposit_percentage) || 30) : null,
+        cod_deposit_amount: codDeposit,
+        cod_remaining_amount: codRemaining,
+        payment_proof_path: (payload.payment && payload.payment.proof_path) || null,
+        payment_proof_uploaded_at: (payload.payment && payload.payment.proof_path) ? new Date().toISOString() : null,
         created_at: new Date().toISOString(),
         items: lines
       };
@@ -872,6 +887,11 @@
          consumes it; the browser-supplied code is only a lookup key —
          the discount itself is recomputed server-side. */
       coupon_code: String((payload.coupon_code || '')).trim() || undefined,
+      /* Run 39: payment screenshot reference ({ proof_path }) for the
+         InstaPay full-amount proof and the optional COD deposit proof.
+         Amounts are NEVER sent — create_order computes and enforces
+         everything server-side. */
+      payment: payload.payment || null,
       /* Run 13: the visitor's server-issued wheel identity uuid, so a
          qualifying order can grant the order-based free spin. The uuid
          alone cannot mint identities — the HMAC secret stays on the
@@ -879,6 +899,51 @@
       wheel_participant_uuid: wheelTokenUuid() || undefined,
       client_request_id: payload.client_request_id || genUuid()
     };
+
+    /* Run 39 (POST-DELIVERY hardening): direct-RPC fallback — ONE
+       implementation shared by all three bail-out paths below (function
+       missing, network failure, stale-function proof drop). create_order
+       is granted to anon and re-validates EVERYTHING server-side; the
+       anon key never gains more than this function allows. */
+    function rpcCreateOrder() {
+      return client.rpc('create_order', {
+        p_items: body.items,
+        p_customer: body.customer,
+        p_payment_method: body.payment_method,
+        p_client_request_id: body.client_request_id,
+        p_payment: body.payment,
+        p_coupon_code: body.coupon_code || null
+      }).then(function (r) {
+        if (r.error) throw new Error(r.error.message);
+        return r.data;
+      });
+    }
+    /* POST-DELIVERY FIX (field report: "screenshot required" despite an
+       uploaded screenshot). An Edge Function deployed BEFORE Run 39
+       silently drops the payment reference — the Run 37-era version had
+       no screenshot flow at all — so create_order receives p_payment
+       NULL and raises "A payment screenshot is required…". The browser
+       KNOWS it attached a proof: when the function's error says exactly
+       that, retry ONCE through the direct RPC path, which always
+       forwards p_payment. The retry fires ONLY when a proof was really
+       attached (without one the error is genuine and must surface
+       unchanged), and client_request_id keeps it idempotent. */
+    function staleProofDrop(msg) {
+      return !!msg && /A payment screenshot is required/.test(msg);
+    }
+    /* Run 40: fire-and-forget piggyback — nudge the push-worker after a
+       SUCCESSFUL order so queued notifications are delivered promptly
+       even without an external scheduler. NEVER awaited and failures
+       are swallowed: a notification problem can never affect the
+       customer's order flow (the outbox retries independently). */
+    function pingPushWorker() {
+      if (MODE !== 'supabase') return;
+      try {
+        fetch(URL + '/functions/v1/' + String(CFG.PUSH_FUNCTION || 'push-worker'), {
+          method: 'POST', keepalive: true, body: '{}'
+        }).catch(function () { /* noop */ });
+      } catch (e) { /* noop */ }
+    }
 
     /* Primary path: the create-order Edge Function (service role stays server-side). */
     return fetch(URL + '/functions/v1/' + ORDER_FN, {
@@ -893,38 +958,26 @@
       if (res.status === 404 || res.status === 401) {
         /* Edge Function not deployed — fall back to the protected
            create_order database function directly. */
-        return client.rpc('create_order', {
-          p_items: body.items,
-          p_customer: body.customer,
-          p_payment_method: body.payment_method,
-          p_client_request_id: body.client_request_id,
-          p_payment: body.payment,
-          p_coupon_code: body.coupon_code || null
-        }).then(function (r) {
-          if (r.error) throw new Error(r.error.message);
-          return r.data;
-        });
+        return rpcCreateOrder();
       }
       return res.json().then(function (json) {
-        if (!res.ok) throw new Error(json && json.error ? json.error : 'Order failed');
+        if (!res.ok) {
+          var msg = json && json.error ? String(json.error) : 'Order failed';
+          if (body.payment && body.payment.proof_path && staleProofDrop(msg)) {
+            return rpcCreateOrder();
+          }
+          throw new Error(msg);
+        }
         return json.order || json;
       });
     }).catch(function (err) {
       /* Network-level failure of the fetch itself: try the RPC path. */
-      if (err instanceof TypeError) {
-        return client.rpc('create_order', {
-          p_items: body.items,
-          p_customer: body.customer,
-          p_payment_method: body.payment_method,
-          p_client_request_id: body.client_request_id,
-          p_payment: body.payment,
-          p_coupon_code: body.coupon_code || null
-        }).then(function (r) {
-          if (r.error) throw new Error(r.error.message);
-          return r.data;
-        });
-      }
+      if (err instanceof TypeError) return rpcCreateOrder();
       throw err;
+    }).then(function (order) {
+      /* Both success paths land here (function + RPC fallback). */
+      if (order && order.id) pingPushWorker();
+      return order;
     });
   }
 
@@ -990,6 +1043,56 @@
   }
 
   /* ----------------------------------------------------------------
+     Run 39 — payment screenshot upload (PRIVATE payment-proofs bucket)
+     Converts any accepted raster to WebP via the centralized BB_WEBP
+     utility (proof profile: max 2000px, quality 0.95 — transaction
+     screenshots stay legible) and uploads it under the ONLY path shape
+     the Storage policy accepts: orders/<requestId>.webp. The requestId
+     is the order's client_request_id, so create_order can BIND the
+     file to THIS order attempt (a screenshot can never be attached to
+     a different order). upsert:true makes an idempotent retry after a
+     failed submission overwrite the customer's OWN file only. The
+     bucket is private: nothing here can read or list screenshots.
+  ---------------------------------------------------------------- */
+  var PROOF_BUCKET = 'payment-proofs';
+  var PROOF_MAX_MB = 5;
+  var PROOF_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
+  function uploadPaymentProof(file, requestId) {
+    if (!file || !file.type) {
+      return Promise.reject(new Error('No screenshot file selected.'));
+    }
+    if (PROOF_TYPES.indexOf(file.type) === -1) {
+      return Promise.reject(new Error('Unsupported screenshot type. Please upload a JPG, PNG or WebP image.'));
+    }
+    if (file.size > PROOF_MAX_MB * 1024 * 1024) {
+      return Promise.reject(new Error('The screenshot is larger than 5 MB. Please upload a smaller image.'));
+    }
+    if (!requestId) {
+      return Promise.reject(new Error('Missing order reference for the screenshot.'));
+    }
+    if (MODE === 'demo') return Promise.resolve('orders/' + requestId + '.webp');
+    var opts = (window.BB_WEBP && window.BB_WEBP.options('proof')) || { maxDim: 2000, quality: 0.95 };
+    var convertP = (window.BB_WEBP && window.BB_WEBP.convert)
+      ? window.BB_WEBP.convert(file, opts)
+      : Promise.resolve(null);
+    return convertP.then(function (out) {
+      var payload = file, ctype = file.type;
+      if (out && out.passthrough) { /* already WebP — upload untouched */ }
+      else if (out) { payload = out.blob; ctype = 'image/webp'; }
+      else {
+        return Promise.reject(new Error('Unsupported screenshot type. Please upload a JPG, PNG or WebP image.'));
+      }
+      var path = 'orders/' + requestId + '.webp';
+      return client.storage.from(PROOF_BUCKET).upload(path, payload, {
+        contentType: ctype, upsert: true
+      }).then(function (res) {
+        if (res.error) throw res.error;
+        return path;
+      });
+    });
+  }
+
+  /* ----------------------------------------------------------------
      Admin helpers (all writes pass through Supabase RLS policies;
      only accounts present in admin_users may modify data).
   ---------------------------------------------------------------- */
@@ -1014,6 +1117,48 @@
         if (res.error) return false;
         return !!res.data;
       });
+    },
+    /* ---------- Run 40: free FCM admin push notifications ----------
+       Every write passes through a SECURITY DEFINER RPC that re-checks
+       is_admin() server-side. FCM tokens are stored ONLY in
+       admin_push_subscriptions (RLS: admins) and are never logged. */
+    pushRegisterDevice: function (deviceName, token, platform, userAgent) {
+      if (MODE === 'demo') return Promise.reject(new Error('demo'));
+      return client.rpc('push_register_device', {
+        p_device_name: deviceName, p_fcm_token: token,
+        p_platform: platform || 'web', p_user_agent: userAgent || null
+      }).then(function (r) { if (r.error) throw new Error(r.error.message); return r.data; });
+    },
+    pushSavePrefs: function (adminId, enabled, events) {
+      if (MODE === 'demo') return Promise.reject(new Error('demo'));
+      return client.rpc('push_save_prefs', {
+        p_admin_user_id: adminId, p_push_enabled: !!enabled, p_events: events || null
+      }).then(function (r) { if (r.error) throw new Error(r.error.message); return r.data; });
+    },
+    pushSetGlobal: function (enabled) {
+      if (MODE === 'demo') return Promise.reject(new Error('demo'));
+      return client.rpc('push_set_global', { p_enabled: !!enabled })
+        .then(function (r) { if (r.error) throw new Error(r.error.message); return r.data; });
+    },
+    pushQueueTest: function (subscriptionId) {
+      if (MODE === 'demo') return Promise.reject(new Error('demo'));
+      return client.rpc('push_queue_test', { p_subscription_id: subscriptionId })
+        .then(function (r) { if (r.error) throw new Error(r.error.message); return r.data; });
+    },
+    pushRetryOutbox: function (eventId) {
+      if (MODE === 'demo') return Promise.reject(new Error('demo'));
+      return client.rpc('push_retry_outbox', { p_id: eventId })
+        .then(function (r) { if (r.error) throw new Error(r.error.message); return r.data; });
+    },
+    pushRevokeAdmin: function (adminId) {
+      if (MODE === 'demo') return Promise.reject(new Error('demo'));
+      return client.rpc('push_revoke_admin_subscriptions', { p_admin_user_id: adminId })
+        .then(function (r) { if (r.error) throw new Error(r.error.message); return r.data; });
+    },
+    pushRevokeOwn: function () {
+      if (MODE === 'demo') return Promise.reject(new Error('demo'));
+      return client.rpc('push_revoke_own_subscriptions')
+        .then(function (r) { if (r.error) throw new Error(r.error.message); return r.data; });
     },
     getClient: function () { return client; },
     /* Run 18: EVERY admin image upload is converted to WebP first via the
@@ -1251,6 +1396,82 @@
     },
     setOrderStatus: function (orderId, status) {
       return client.rpc('admin_set_order_status', { p_order_id: orderId, p_status: status });
+    },
+    /* ---- Run 39: per-order delivery fee + payment-screenshot admin ----
+       updateDeliveryFee: the server-side recalculation RPC (final total
+       = subtotal − coupon discount + fee; the COD deposit amount is
+       historical and never recalculated; returns before/after values so
+       the change is never silent). clearPaymentProof: nulls the order's
+       screenshot REFERENCE after the Storage object was deleted
+       client-side (the SQL never deletes storage files). paymentProofUrl:
+       a short-lived signed URL of the PRIVATE screenshot — admins only,
+       never public. */
+    updateDeliveryFee: function (orderId, fee) {
+      if (MODE === 'demo') {
+        var orders = demoOrdersAll();
+        var o = orders.find(function (x) { return x.id === orderId; });
+        if (!o) return Promise.reject(new Error('Order not found.'));
+        var oldFee = o.shipping_fee;
+        var oldTotal = o.total, oldRemaining = o.cod_remaining_amount;
+        o.shipping_fee = Math.round(Number(fee) * 100) / 100;
+        o.total = Math.round((o.subtotal - (o.coupon_discount || 0) + o.shipping_fee) * 100) / 100;
+        if (o.cod_deposit_required && o.cod_deposit_amount != null) {
+          o.cod_remaining_amount = Math.round((o.total - o.cod_deposit_amount) * 100) / 100;
+        }
+        DEMO.saveOrders(orders);
+        return Promise.resolve({
+          ok: true, order_id: orderId, order_number: o.order_number,
+          old_delivery_fee: oldFee,
+          new_delivery_fee: o.shipping_fee,
+          old_total: oldTotal, new_total: o.total,
+          subtotal: o.subtotal, coupon_discount: o.coupon_discount || 0,
+          cod_deposit_required: o.cod_deposit_required,
+          cod_deposit_amount: o.cod_deposit_amount,
+          cod_deposit_verified: o.payment_status === 'paid',
+          old_remaining: oldRemaining, new_remaining: o.cod_remaining_amount,
+          payment_proof_path: o.payment_proof_path || null,
+          payment_status: o.payment_status
+        });
+      }
+      return client.rpc('admin_update_order_delivery_fee', {
+        p_order_id: orderId, p_delivery_fee: Number(fee)
+      }).then(function (res) { if (res.error) throw res.error; return res.data; });
+    },
+    clearPaymentProof: function (orderId) {
+      if (MODE === 'demo') {
+        var orders = demoOrdersAll();
+        var o = orders.find(function (x) { return x.id === orderId; });
+        if (!o) return Promise.reject(new Error('Order not found.'));
+        var path = o.payment_proof_path || null;
+        o.payment_proof_path = null;
+        o.payment_proof_uploaded_at = null;
+        DEMO.saveOrders(orders);
+        return Promise.resolve({ ok: true, cleared: !!path, order_number: o.order_number, deleted_path: path });
+      }
+      return client.rpc('admin_clear_payment_proof', { p_order_id: orderId })
+        .then(function (res) { if (res.error) throw res.error; return res.data; });
+    },
+    paymentProofUrl: function (path, expiresInSeconds) {
+      if (MODE === 'demo') return Promise.resolve(null);
+      if (!path) return Promise.reject(new Error('No payment screenshot on this order.'));
+      return client.storage.from('payment-proofs')
+        .createSignedUrl(path, expiresInSeconds || 300)
+        .then(function (res) {
+          if (res.error) throw res.error;
+          return res.data && res.data.signedUrl ? res.data.signedUrl : null;
+        });
+    },
+    deleteProofObject: function (path) {
+      /* Deletes the Storage object of the payment screenshot through
+         the admin-scoped DELETE policy (Run 39) — the bucket is private
+         and this works ONLY for an authenticated admin and ONLY for
+         payment-proofs paths matching the order-proof shape. */
+      if (MODE === 'demo') return Promise.resolve({ removed: true });
+      if (!path || String(path).indexOf('..') !== -1) {
+        return Promise.reject(new Error('Invalid screenshot path.'));
+      }
+      return client.storage.from('payment-proofs').remove([path])
+        .then(function (res) { if (res.error) throw res.error; return { removed: true }; });
     },
     adjustStock: function (productId, change, notes, shadeId) {
       var args = { p_product_id: productId, p_change: change, p_notes: notes || null };
@@ -1492,6 +1713,9 @@
     effectiveStock: effectiveStock, /* Run 22: one availability rule everywhere */
     isDemoId: isDemoId,
     createOrder: createOrder,
+    /* Run 39: payment-screenshot upload + order attempt reference */
+    newRequestId: genUuid,
+    uploadPaymentProof: uploadPaymentProof,
     trackOrder: trackOrder,
     confirmSimulatedPayment: confirmSimulatedPayment,
     normalizePhone: normalizePhone,

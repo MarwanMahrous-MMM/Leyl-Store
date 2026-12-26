@@ -1,5 +1,5 @@
 /* ============================================================
-   Blush Beauty — main.js
+   Khayal — main.js
    Shared UI layer: inline SVG icon set (no emojis), header,
    navigation, search, mobile drawer, footer, cart & wishlist
    stores (localStorage), toasts, dialogs and the shared
@@ -580,7 +580,12 @@
     var logo = s && s.navbar_logo_url ? String(s.navbar_logo_url) : '';
     if (logo) {
       var alt = I.lang === 'ar' ? (s.brand_name_ar || s.brand_name_en || 'خَيَال') : (s.brand_name_en || s.brand_name_ar || 'Khayal');
-      var src = logo + (logo.indexOf('?') > -1 ? '&' : '?') + 'v=bb31';
+      /* Run 37: cache-busting only applies to http(s) URLs — appending
+         "?v=…" to a data: URI corrupts it (the browser then treats the
+         whole value as a broken image). Data-URI logos now render as-is. */
+      var src = logo.indexOf('data:') === 0
+        ? logo
+        : logo + (logo.indexOf('?') > -1 ? '&' : '?') + 'v=bb31';
       return '<img class="navbar-logo-img" src="' + esc(src) + '" alt="' + esc(alt) + '">';
     }
     return wordmarkHtml(s);
@@ -1552,3 +1557,16 @@
     shareProduct: shareProduct
   };
 })();
+
+/* ============================================================
+   Run 40: PWA service worker registration (push base + manifest).
+   Silent and best-effort — a failure changes nothing else. The SW
+   itself (sw.js) only adds a pass-through fetch handler + FCM push
+   handling: no caching strategies, zero impact on site behavior.
+   ============================================================ */
+try {
+  if ('serviceWorker' in navigator &&
+      (window.location.protocol === 'https:' || window.location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch(function () { /* noop */ });
+  }
+} catch (e) { /* noop */ }
